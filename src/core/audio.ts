@@ -58,6 +58,9 @@ export type SfxName =
   | 'bossPhase'
   | 'bossDeath'
   | 'lightning'
+  | 'vortex'
+  | 'arcaneShot'
+  | 'plague'
   | 'stomp'
   | 'shatter'
   | 'step'
@@ -1332,6 +1335,21 @@ export class AudioSys {
         this.noise(0.25, 0.25, 5200, 1500, 'highpass');
         this.tone('sawtooth', 900, 220, 0.15, 0.075, 0, { type: 'bandpass', f: 1600, q: 1.5 });
         this.tone('sawtooth', 1400, 400, 0.09, 0.055, 0.055, { type: 'bandpass', f: 2200, q: 1.5 });
+        break;
+      case 'vortex':
+        this.noise(0.5, 0.13, 180, 950, 'bandpass', 0, { q: 1.1, attack: 0.2 });
+        this.tone('sine', 90, 185, 0.45, 0.085, 0, undefined, 0.16);
+        this.tone('triangle', 180, 420, 0.3, 0.045, 0.08);
+        break;
+      case 'arcaneShot':
+        this.tone('triangle', 880, 1760, 0.16, 0.065, 0, undefined, 0.02);
+        this.tone('sine', 1760, 1320, 0.12, 0.04, 0.03);
+        this.noise(0.14, 0.055, 2400, 900, 'bandpass', 0, { q: 2 });
+        break;
+      case 'plague':
+        this.noise(0.25, 0.15, 420, 170, 'bandpass', 0, { q: 2, attack: 0.04 });
+        this.tone('sawtooth', 160, 72, 0.28, 0.065, 0, { type: 'lowpass', f: 520 });
+        this.noise(0.12, 0.05, 210, 95, 'lowpass', 0.04);
         break;
       case 'stomp':
         this.tone('sine', 92, 30, 0.5, 0.38);

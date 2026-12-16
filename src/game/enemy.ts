@@ -74,8 +74,12 @@ export class Enemy {
   windupKind: 'melee' | 'ranged' | 'aoe' | null = null;
   windupPos: Vec2 = { x: 0, z: 0 };
   attackCd = 0;
-  elitePowerCd = 1.8;
   bossAttackIdx = 0;
+  private affixCds: Record<string, number> = {};
+  private plagueAt = 0;
+  private plagueX = 0;
+  private plagueZ = 0;
+  private readonly plagueRadius = 2.4;
   summonPhase = 0;
   deathT = 0;
   private movingBlend = 0;
@@ -107,8 +111,11 @@ export class Enemy {
       } else {
         const pool = ELITE_AFFIXES.slice();
         game.rng.shuffle(pool);
-        this.affixes = pool.slice(0, game.rng.chance(0.5) ? 2 : 1);
+        // Как в Diablo 3: на низких уровнях у элиты один аффикс, дальше появляются комбинации из двух.
+        const want = lvl >= 6 ? (game.rng.chance(0.65) ? 2 : 1) : 1;
+        this.affixes = pool.slice(0, want);
       }
+      for (const a of this.affixes) this.affixCds[a.id] = 1.2 + game.rng.range(0, 1.6);
     }
     this.isBoss = !!this.def.boss && !opts.isSummon;
     this.isGuardian = !!opts.guardian;
@@ -304,6 +311,20 @@ export class Enemy {
       }
     }
 
+    // Отложенный ядовитый разрыв «Чумного» аффикса (срабатывает даже в стане).
+    if (this.plagueAt > 0 && now >= this.plagueAt) {
+      this.plagueAt = 0;
+      const at = { x: this.plagueX, z: this.plagueZ };
+      this.game.fx.explosion(at, this.plagueRadius, '#8fef5a');
+      this.game.fx.ring(at, '#c8ff8a', { radius: this.plagueRadius, duration: 0.45 });
+      this.sfx('plague', { vol: 0.9 });
+      const pl = this.game.player;
+      if (pl && !pl.dead && dist(pl.pos, at) <= this.plagueRadius + 0.4) {
+        const dealt = this.game.combat.damagePlayer(this.damage * 0.85, this, false);
+        this.onDealtDamage(dealt);
+      }
+    }
+
     if (this.auraMesh && this.auraMat) {
       const pulse = 1 + Math.sin(now * 3 + this.uid) * 0.06;
       this.auraMesh.scaling.set(pulse, pulse, pulse);
@@ -341,7 +362,11 @@ export class Enemy {
     }
 
     this.attackCd = Math.max(0, this.attackCd - dt);
-    this.elitePowerCd = Math.max(0, this.elitePowerCd - dt);
+    if (this.elite) {
+      for (const id of Object.keys(this.affixCds)) {
+        if (this.affixCds[id] > 0) this.affixCds[id] = Math.max(0, this.affixCds[id] - dt);
+      }
+    }
 
     // Виндап (замах/прицеливание).
     if (this.windupT > 0 && this.windupKind) {
@@ -356,16 +381,54 @@ export class Enemy {
       return;
     }
 
-    // Способности элиты.
-    if (this.elite && this.elitePowerCd <= 0) {
-      if (this.hasAffix('electrified') && dToP < 12) {
+    // Способности элиты: у каждого аффикса свой откат, как у разных сил элит в Diablo 3.
+    if (this.elite) {
+      const ready = (id: string) => this.hasAffix(id) && (this.affixCds[id] ?? 0) <= 0;
+      if (ready('electrified') && dToP < 12) {
+        this.affixCds.electrified = 2.9;
         this.game.fx.lightning(this.pos, player.pos, '#7fd8ff');
         this.sfx('lightning', { vol: 0.8 });
         const dealt = this.game.combat.damagePlayer(this.damage * 0.55, this, false);
         this.onDealtDamage(dealt);
-        this.elitePowerCd = 2.9;
-      } else {
-        this.elitePowerCd = 1.0;
+      } else if (ready('vortex') && dToP < 14 && dToP > 1.4) {
+        this.affixCds.vortex = 6.4;
+        const pull = Math.min(3.4, dToP - 1.2);
+        const d = norm2({ x: this.pos.x - player.pos.x, z: this.pos.z - player.pos.z });
+        const steps = 6;
+        for (let i = 0; i < steps; i++) {
+          player.pos = this.game.zone.nav.moveCircle(player.pos, (d.x * pull) / steps, (d.z * pull) / steps, player.radius);
+        }
+        player.movePath = [];
+        player.moveTarget = null;
+        player.model.setPosition(player.pos.x, player.pos.z);
+        this.game.fx.ring(player.pos, '#9db4ff', { radius: 1.7, duration: 0.35 });
+        this.game.fx.ring(this.pos, '#9db4ff', { radius: 2.1, duration: 0.42 });
+        this.game.fx.dashTrail(player.pos, '#9db4ff');
+        this.sfx('vortex', { vol: 0.9 });
+      } else if (ready('arcane') && dToP < 15) {
+        this.affixCds.arcane = 3.8;
+        const dir = norm2({ x: player.pos.x - this.pos.x, z: player.pos.z - this.pos.z });
+        this.game.combat.enemyProjectile({
+          pos: { x: this.pos.x + dir.x * 0.7, z: this.pos.z + dir.z * 0.7 },
+          dir,
+          speed: 16,
+          range: 13,
+          raw: this.damage * 0.65,
+          color: '#c77dff',
+          kind: 'bolt',
+          count: 3,
+          spreadDeg: 32,
+          radius: 0.42,
+        });
+        this.game.fx.ring(this.pos, '#c77dff', { radius: 1.5, duration: 0.35 });
+        this.sfx('arcaneShot', { vol: 0.85 });
+      } else if (ready('plagued') && dToP < 12) {
+        this.affixCds.plagued = 4.8;
+        this.plagueX = player.pos.x;
+        this.plagueZ = player.pos.z;
+        this.plagueAt = now + 0.9;
+        this.game.fx.telegraph({ x: this.plagueX, z: this.plagueZ }, this.plagueRadius, 0.9, '#8fef5a');
+        this.sfx('plague', { vol: 0.85 });
       }
     }
 

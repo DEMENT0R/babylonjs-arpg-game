@@ -189,7 +189,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
 };
 
 export interface EliteAffixDef {
-  id: 'fast' | 'electrified' | 'vampiric' | 'chilling';
+  id: 'fast' | 'electrified' | 'vampiric' | 'chilling' | 'vortex' | 'arcane' | 'plagued';
   name: string;
   color: string;
   desc: string;
@@ -200,6 +200,9 @@ export const ELITE_AFFIXES: EliteAffixDef[] = [
   { id: 'electrified', name: 'Электризованный', color: '#7fd8ff', desc: 'Периодически бьёт разрядом по цели' },
   { id: 'vampiric', name: 'Вампирический', color: '#ff5d7a', desc: 'Восстанавливает здоровье от нанесённого урона' },
   { id: 'chilling', name: 'Леденящий', color: '#9fe8ff', desc: 'Замедляет цель при попадании' },
+  { id: 'vortex', name: 'Вихревой', color: '#9db4ff', desc: 'Периодически притягивает цель к себе' },
+  { id: 'arcane', name: 'Колдовской', color: '#c77dff', desc: 'Обстреливает веером волшебных снарядов' },
+  { id: 'plagued', name: 'Чумной', color: '#8fef5a', desc: 'Поджигает землю под целью ядовитым разрывом' },
 ];
 
 export interface BossInfo {
