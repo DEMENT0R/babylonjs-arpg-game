@@ -116,7 +116,6 @@ export class UI {
       </div>
       <div id="banner" class="banner hidden"><div id="banner-title" class="banner-title"></div><div id="banner-sub" class="banner-sub"></div></div>
       <div id="interact-hint" class="interact-hint hidden"></div>
-      <div id="toast-stack" class="toast-stack"></div>
       <div class="hud-bottom">
         <div class="orb-col left">
           <div class="orb orb-life" id="orb-life">
@@ -238,7 +237,11 @@ export class UI {
     if (save) {
       const c = save.char;
       const def = CLASSES[c.classId];
-      cont = `<button class="btn primary title-continue" data-act="continue"><span>Продолжить</span><small>${def.name} · ${c.level} ур. · ${c.riftsClosed} разломов</small></button>`;
+      const n = c.riftsClosed;
+      const mod10 = n % 10;
+      const mod100 = n % 100;
+      const riftsWord = mod10 === 1 && mod100 !== 11 ? 'разлом' : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? 'разлома' : 'разломов';
+      cont = `<button class="btn primary title-continue" data-act="continue"><span>Продолжить</span><small>${def.name} · ${c.level} ур. · ${n} ${riftsWord}</small></button>`;
     }
     const div = document.createElement('div');
     div.className = 'screen-title';
