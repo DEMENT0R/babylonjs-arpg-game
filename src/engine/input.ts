@@ -252,6 +252,7 @@ export class InputManager {
   }
 
   setTouchVisible(visible: boolean): void {
+    this.touchLayer.classList.remove('hidden');
     this.touchLayer.classList.toggle('active', visible);
   }
 

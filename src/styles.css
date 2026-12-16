@@ -973,7 +973,7 @@ button {
   inset: 0;
   z-index: 50;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   padding: 4vh 5vw;
   overflow-y: auto;
   pointer-events: auto;
@@ -981,6 +981,7 @@ button {
 }
 .title-inner {
   max-width: 560px;
+  margin: auto 0;
 }
 .title-kicker {
   margin-bottom: 10px;
@@ -995,7 +996,7 @@ button {
   font-size: clamp(64px, 11vw, 132px);
   line-height: 0.9;
   letter-spacing: 0.08em;
-  background: linear-gradient(180deg, #fff3d6 0%, #e8b45e 45%, #9b2f1c 78%, #4a0f0a 100%);
+  background: linear-gradient(180deg, #fff3d6 0%, #f0c070 42%, #c0502a 76%, #8a2a16 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -2748,13 +2749,16 @@ button {
 
 @media (max-height: 540px) {
   .orb {
-    width: 84px;
-    height: 84px;
+    width: 88px;
+    height: 88px;
   }
-  .skill-slot,
-  .touch-ui .skill-slot {
+  .skill-slot {
     width: 42px;
     height: 42px;
+  }
+  .touch-ui .skill-slot {
+    width: 48px;
+    height: 48px;
   }
   .slot-icon svg {
     width: 24px;
@@ -2768,7 +2772,140 @@ button {
     transform-origin: top left;
   }
   .joy-zone {
-    bottom: 88px;
+    bottom: 84px;
+  }
+  .screen-title {
+    padding: 12px 20px;
+  }
+  .title-kicker {
+    margin-bottom: 4px;
+    font-size: 10px;
+  }
+  .game-title {
+    font-size: clamp(42px, 10vh, 68px);
+  }
+  .game-subtitle {
+    margin-top: 2px;
+    font-size: 12px;
+    letter-spacing: 0.3em;
+  }
+  .title-desc {
+    max-width: 430px;
+    margin: 8px 0 10px;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .title-menu {
+    gap: 5px;
+    width: 290px;
+  }
+  .title-menu .btn {
+    padding: 7px 12px;
+    font-size: 12.5px;
+  }
+  .title-continue {
+    padding: 8px 12px;
+  }
+  .title-continue small {
+    margin-top: 1px;
+    font-size: 10px;
+  }
+  .title-foot {
+    display: none;
+  }
+  .class-head h2 {
+    font-size: 22px;
+  }
+  .class-sub {
+    display: none;
+  }
+  .class-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 0.9fr);
+  }
+  .class-card {
+    min-height: 78px;
+    padding: 10px 10px 8px 58px;
+  }
+  .class-glyph {
+    left: 10px;
+    width: 38px;
+    height: 38px;
+  }
+  .class-glyph svg {
+    width: 22px;
+    height: 22px;
+  }
+  .class-card-name {
+    font-size: 16px;
+  }
+  .class-card-title,
+  .class-card-role {
+    font-size: 10.5px;
+  }
+  .class-detail {
+    padding: 10px 12px;
+  }
+  .cd-name {
+    font-size: 20px;
+  }
+  .cd-desc {
+    margin-bottom: 8px;
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+  .cd-facts {
+    gap: 4px 10px;
+    margin-bottom: 8px;
+  }
+  .cd-skill {
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+  .class-footer {
+    padding-top: 8px;
+  }
+  .screen-class {
+    display: block;
+  }
+  .class-head {
+    margin-bottom: 10px;
+  }
+  .class-layout {
+    grid-template-columns: minmax(0, 1.15fr) minmax(220px, 0.9fr);
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .class-detail {
+    position: static;
+  }
+  .class-cards {
+    gap: 8px;
+  }
+  .class-footer {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .name-field input {
+    width: 150px;
+    padding: 6px 8px;
+  }
+  .diff-block {
+    min-width: 240px;
+  }
+  .diff-row {
+    gap: 4px;
+  }
+  .diff-btn {
+    padding: 3px 7px;
+    font-size: 10.5px;
+  }
+  .diff-btn small {
+    font-size: 8.5px;
+  }
+  .screen-class .btn.big {
+    padding: 9px 16px;
+    font-size: 13px;
   }
 }
 

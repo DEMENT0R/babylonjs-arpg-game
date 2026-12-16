@@ -392,6 +392,8 @@ export class UI {
     this.refreshBuffs();
     this.refreshQuests();
     this.updateTouchVisibility();
+    // На сенсоре камера ближе: персонаж и враги крупнее на маленьком экране.
+    this.game.render.setZoomAbsolute(this.touchActive ? 14 : 17.5);
   }
 
   hideHUD(): void {
@@ -416,7 +418,7 @@ export class UI {
       coarse = false;
     }
     const hasTouch = (navigator.maxTouchPoints ?? 0) > 0 || 'ontouchstart' in window;
-    const enabled = s.touchControls === 'on' || this.forcedTouch || (s.touchControls === 'auto' && (coarse || hasTouch));
+    const enabled = s.touchControls === 'on' || (s.touchControls !== 'off' && (this.forcedTouch || coarse || hasTouch));
     this.touchActive = enabled;
     document.body.classList.toggle('touch-ui', enabled);
     const showJoy = enabled && this.game.state === 'playing' && this.game.panel === null;
@@ -726,9 +728,10 @@ export class UI {
     if (!p || !char) return;
     if (this.hud.classList.contains('hidden')) return;
 
-    if (game.input.device === 'touch' && !this.forcedTouch) {
+    if (game.settings.value.touchControls !== 'off' && game.input.device === 'touch' && !this.forcedTouch) {
       this.forcedTouch = true;
       this.updateTouchVisibility();
+      game.render.setZoomAbsolute(14);
     }
 
     // Сферы.

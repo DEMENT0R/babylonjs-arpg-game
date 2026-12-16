@@ -224,6 +224,10 @@ export class RenderScene {
     this.targetZoom = Math.max(11.5, Math.min(28, this.targetZoom + delta));
   }
 
+  setZoomAbsolute(zoom: number): void {
+    this.targetZoom = Math.max(11.5, Math.min(28, zoom));
+  }
+
   addShake(amount: number): void {
     if (!this.settings.value.screenShake) return;
     const prev = this.shakeT > 0 ? this.shakeAmp * (this.shakeT / 0.28) : 0;
