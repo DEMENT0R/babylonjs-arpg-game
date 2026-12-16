@@ -151,6 +151,7 @@ export class Player {
       return 0;
     }
     this.hp -= dmg;
+    if (this.game.portalCast > 0) this.game.interruptTownPortal(this.hp <= 0);
     this.model.setFlash(true);
     this.game.audio.play('playerHurt', { vol: Math.min(1.05, 0.65 + (dmg / Math.max(80, this.stats.life)) * 1.4) });
     this.game.showNumber(this.pos, 2.0, `-${Math.round(dmg)}`, 'player');
@@ -277,6 +278,7 @@ export class Player {
 
   tryCast(slot: number, aimPoint: Vec2, silent = false): boolean {
     if (this.dead || this.game.state !== 'playing') return false;
+    if (this.game.portalCast > 0) this.game.interruptTownPortal(true);
     const skillId = this.def.skillIds[slot];
     if (!skillId) return false;
     const skill: SkillDef | undefined = SKILLS[skillId];
@@ -332,6 +334,7 @@ export class Player {
 
   evade(dir: Vec2): boolean {
     if (this.dead || this.evadeCd > 0) return false;
+    if (this.game.portalCast > 0) this.game.interruptTownPortal(true);
     this.evadeCd = 1.6 * (this.stats.special.evadeCdMult ?? 1);
     const d = norm2(dir);
     this.facing = d;
@@ -361,10 +364,11 @@ export class Player {
     }
     const bm = this.buffMods();
     void bm;
-    const healAmt = this.stats.life * (0.4 + (this.stats.special.potionBonus ?? 0));
+    const healAmt = this.stats.life * (0.6 + (this.stats.special.potionBonus ?? 0));
     this.heal(healAmt, true);
     this.game.showNumber(this.pos, 2.15, `+${Math.round(healAmt)}`, 'heal');
-    this.potionCd = Math.max(3, 12 - (this.stats.special.potionCdReduce ?? 0));
+    // Как в Diablo 3: зелье всегда с собой, лечит 60% здоровья, базовый откат 30 с.
+    this.potionCd = Math.max(5, 30 - (this.stats.special.potionCdReduce ?? 0));
     this.game.fx.heal(this.pos, '#ff6b6b');
     this.game.audio.play('potion');
     return true;

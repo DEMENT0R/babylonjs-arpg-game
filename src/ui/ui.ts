@@ -130,7 +130,8 @@ export class UI {
           <div id="skillbar" class="skillbar"></div>
           <div class="utility-row">
             <button id="btn-evade" class="util-btn" title="Уклонение (Space / B / LB)"><span class="util-ico">${iconSvg('roll')}</span><span class="util-key" id="evade-key">Space</span><span class="util-cd" id="evade-cd"></span></button>
-            <button id="btn-potion" class="util-btn potion" title="Зелье (Q)"><span class="util-ico">${iconSvg('potion')}</span><span class="util-key" id="potion-key">Q</span><span class="util-cd" id="potion-cd"></span></button>
+            <button id="btn-potion" class="util-btn potion" title="Зелье (Q): +60% здоровья, откат 30 с"><span class="util-ico">${iconSvg('potion')}</span><span class="util-key" id="potion-key">Q</span><span class="util-cd" id="potion-cd"></span></button>
+            <button id="btn-portal" class="util-btn hidden" title="Портал в Ковчег (T / R3): канал 3 с, прерывается движением или уроном"><span class="util-ico">${iconSvg('portal')}</span><span class="util-key">T</span><span class="util-cd" id="portal-cd"></span></button>
             <button id="btn-interact" class="util-btn touch-extra" title="Взаимодействие (E / A)"><span class="util-ico">${iconSvg('talk')}</span><span class="util-key">E</span></button>
           </div>
           <div class="xp-bar"><div id="xp-fill" class="xp-fill"></div><span id="level-text">Ур. 1</span><span class="xp-label">Опыт</span></div>
@@ -158,7 +159,7 @@ export class UI {
       'quest-tracker', 'zone-name', 'zone-sub', 'minimap', 'fps-label', 'boss-bar', 'boss-name', 'boss-sub', 'boss-fill',
       'rift-bar', 'rift-depth', 'rift-timer', 'rift-fill', 'banner', 'banner-title', 'banner-sub', 'interact-hint',
       'toast-stack', 'orb-life', 'life-fill', 'life-text', 'orb-res', 'res-fill', 'res-text', 'res-name', 'buff-row',
-      'skillbar', 'btn-evade', 'btn-potion', 'btn-interact', 'evade-cd', 'potion-cd', 'evade-key', 'potion-key',
+      'skillbar', 'btn-evade', 'btn-potion', 'btn-portal', 'btn-interact', 'evade-cd', 'potion-cd', 'portal-cd', 'evade-key', 'potion-key',
       'xp-fill', 'level-text',
     ]) {
       this.el[id] = this.byId(id);
@@ -174,6 +175,7 @@ export class UI {
     });
     this.el['btn-potion'].addEventListener('click', () => this.game.usePotionFromUI());
     this.el['btn-evade'].addEventListener('click', () => this.game.evadeFromUI());
+    this.el['btn-portal'].addEventListener('click', () => this.game.townPortalFromUI());
     this.el['btn-interact'].addEventListener('click', () => this.game.interactFromUI());
   }
 
@@ -803,6 +805,16 @@ export class UI {
       this.el['potion-cd'].textContent = p.potionCd > 0 ? String(Math.ceil(p.potionCd)) : '';
       this.el['btn-potion'].classList.toggle('cooling', p.potionCd > 0);
     });
+    // Кнопка портала в Ковчег видна только в Разломе.
+    const inRift = !!game.rift && game.zone != null && !game.zone.hub;
+    this.setCached('portal-show', inRift ? '1' : '0', () => {
+      this.el['btn-portal'].classList.toggle('hidden', !inRift);
+    });
+    const portalCd = game.portalCast > 0 ? String(Math.ceil(game.portalCast)) : '';
+    this.setCached('portal-cd', inRift + '|' + portalCd, () => {
+      this.el['portal-cd'].textContent = portalCd;
+      this.el['btn-portal'].classList.toggle('cooling', game.portalCast > 0);
+    });
     this.setCached('ev-cd', p.evadeCd > 0 ? p.evadeCd.toFixed(1) : '', () => {
       this.el['evade-cd'].textContent = p.evadeCd > 0 ? String(Math.ceil(p.evadeCd)) : '';
       this.el['btn-evade'].classList.toggle('cooling', p.evadeCd > 0);
@@ -878,7 +890,9 @@ export class UI {
 
     // Подсказка взаимодействия.
     let hint = '';
-    if (active) {
+    if (active && game.portalCast > 0) {
+      hint = `Портал в Ковчег: ${game.portalCast.toFixed(1)} с — не двигайтесь и не получайте урон`;
+    } else if (active) {
       const prefix = dev === 'touch' ? 'Коснитесь' : 'E';
       let bestDrop: { d: number; name: string } | null = null;
       for (const d of game.loot.drops) {

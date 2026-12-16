@@ -94,6 +94,8 @@ export class Game {
   vendorNpc: string | null = null;
   vendorStocks: Record<string, Item[]> = {};
   time = 0;
+  /** Канал портала в Ковчег (Diablo 3 town portal): 3 с, прерывается движением/уроном/навыком. */
+  portalCast = 0;
 
   private subPanelReturn: PanelName | null = null;
   private uidCounter = 1;
@@ -296,6 +298,7 @@ export class Game {
     this.pendingInteract = null;
     this.activeBoss = null;
 
+    this.portalCast = 0;
     this.zone = gen;
     this.zoneView = new ZoneView(this.render.scene, this.render.assets, gen);
     this.render.registerShadowCaster(this.zoneView.root);
@@ -545,10 +548,10 @@ export class Game {
     const level = char.level;
     const diff = getDifficulty(char.difficulty);
     const ilvl = level + diff.ilvlBonus;
-    const gearSlots: Item['slot'][] = ['weapon', 'head', 'chest', 'gloves', 'boots'];
+    const gearSlots: Item['slot'][] = ['weapon', 'offhand', 'head', 'shoulders', 'chest', 'wrists', 'gloves', 'waist', 'legs', 'boots'];
     const grom: Item[] = [];
-    for (let i = 0; i < 8; i++) {
-      const slot = gearSlots[i % gearSlots.length];
+    for (let i = 0; i < gearSlots.length; i++) {
+      const slot = gearSlots[i];
       grom.push(
         rollItem(this.rng, {
           ilvl: ilvl + (i < 2 ? 1 : 0),
@@ -632,6 +635,9 @@ export class Game {
       case 'interact':
         this.interactNearest();
         break;
+      case 'townPortal':
+        this.beginTownPortal();
+        break;
       case 'potion':
         p.usePotion();
         break;
@@ -714,6 +720,38 @@ export class Game {
 
   interactFromUI(): void {
     if (this.panel === null && this.state === 'playing') this.interactNearest();
+  }
+
+  townPortalFromUI(): void {
+    if (this.panel === null && this.state === 'playing') this.beginTownPortal();
+  }
+
+  /** Начать 3-секундный канал портала в Ковчег (только внутри Разлома). */
+  private beginTownPortal(): void {
+    const p = this.player;
+    if (!p || p.dead || this.state !== 'playing' || this.panel !== null) return;
+    if (!this.rift || this.zone.hub) {
+      this.toast('Портал в Ковчег открывается только внутри Разлома', 'info');
+      return;
+    }
+    if (this.portalCast > 0) return;
+    this.portalCast = 3;
+    p.movePath = [];
+    p.moveTarget = null;
+    this.clickAttackTarget = null;
+    this.chasePending = false;
+    this.audio.play('portal', { vol: 0.4, rate: 0.78 });
+    this.toast('Канал портала в Ковчег: не двигайтесь 3 с', 'info');
+  }
+
+  /** Прервать канал портала (урон, движение, навык, уклонение). */
+  interruptTownPortal(silent = false): void {
+    if (this.portalCast <= 0) return;
+    this.portalCast = 0;
+    if (!silent) {
+      this.toast('Портал в Ковчег прерван', 'warn');
+      this.audio.play('deny', { vol: 0.55, rate: 0.85 });
+    }
   }
 
   private handleInput(): void {
@@ -1382,6 +1420,21 @@ export class Game {
       }
     }
     this.loot.update(dt);
+
+    // Канал портала в Ковчег (Diablo 3): движение прерывает, по завершении — выход из Разлома.
+    if (this.portalCast > 0) {
+      if (p.model.moving > 0.12) {
+        this.interruptTownPortal();
+      } else {
+        this.portalCast -= dt;
+        if (this.portalCast <= 0) {
+          this.portalCast = 0;
+          this.exitRift();
+          this.toast('Портал в Ковчег перенёс вас в убежище', 'info');
+          return;
+        }
+      }
+    }
 
     if (this.pendingInteract) {
       const pi = this.pendingInteract;

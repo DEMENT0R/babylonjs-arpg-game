@@ -11,6 +11,7 @@ export type InputAction =
   | 'quests'
   | 'map'
   | 'interact'
+  | 'townPortal'
   | 'potion'
   | 'evade'
   | 'slot0'
@@ -80,7 +81,7 @@ export class InputManager {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     const code = e.code;
-    if (code in MOVE_KEYS || code in SKILL_KEYS || ['Space', 'Tab', 'KeyQ', 'KeyE', 'KeyI', 'KeyC', 'KeyK', 'KeyJ', 'KeyM', 'Escape'].includes(code)) {
+    if (code in MOVE_KEYS || code in SKILL_KEYS || ['Space', 'Tab', 'KeyQ', 'KeyE', 'KeyT', 'KeyI', 'KeyC', 'KeyK', 'KeyJ', 'KeyM', 'Escape'].includes(code)) {
       if (!e.repeat) e.preventDefault();
     }
     this.keys.add(code);
@@ -90,6 +91,7 @@ export class InputManager {
     else if (code === 'KeyQ') this.emit('potion');
     else if (code === 'Space') this.emit('evade');
     else if (code === 'KeyE') this.emit('interact');
+    else if (code === 'KeyT') this.emit('townPortal');
     else if (code === 'KeyI') this.emit('inventory');
     else if (code === 'KeyC') this.emit('character');
     else if (code === 'KeyK') this.emit('skills');
@@ -384,6 +386,7 @@ export class InputManager {
     else if (i === 7) this.emit('slot0');
     else if (i === 8) this.emit('inventory');
     else if (i === 9) this.emit('pause');
+    else if (i === 11) this.emit('townPortal');
     else if (i === 12) this.emit('map');
     else if (i === 13) this.emit('character');
     else if (i === 14) this.emit('potion');

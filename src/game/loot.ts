@@ -306,9 +306,8 @@ export class LootManager {
           }
           if (dd <= 1.2) this.pickup(d);
         }
-      } else if (d.kind === 'item') {
-        if (dd <= 1.45) this.pickup(d);
       }
+      // Предметы, как в Diablo 3, не подбираются простым проходом: клик по метке/предмету или E/кнопка взаимодействия.
     }
   }
 
