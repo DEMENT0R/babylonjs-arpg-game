@@ -548,6 +548,7 @@ function mountSettings(ui: UI, host: HTMLElement): void {
       ${sliderRow('masterVolume', 'Общая громкость', s.masterVolume)}
       ${sliderRow('musicVolume', 'Музыка', s.musicVolume)}
       ${sliderRow('sfxVolume', 'Эффекты', s.sfxVolume)}
+      ${sliderRow('ambienceVolume', 'Атмосфера', s.ambienceVolume)}
     </section>
     <section class="set-section">
       <h3>Графика и интерфейс</h3>
@@ -574,7 +575,7 @@ function mountSettings(ui: UI, host: HTMLElement): void {
 
   host.querySelectorAll<HTMLInputElement>('[data-slider]').forEach((inp) => {
     inp.addEventListener('input', () => {
-      const key = inp.dataset.slider as 'masterVolume' | 'musicVolume' | 'sfxVolume';
+      const key = inp.dataset.slider as 'masterVolume' | 'musicVolume' | 'sfxVolume' | 'ambienceVolume';
       const val = Number(inp.value) / 100;
       const label = host.querySelector<HTMLElement>(`[data-val="${key}"]`);
       if (label) label.textContent = `${Math.round(val * 100)}%`;
