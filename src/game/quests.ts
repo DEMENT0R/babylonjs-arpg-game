@@ -78,8 +78,7 @@ export class QuestSystem {
     const obj = def.objectives[objIndex];
     if (!obj) return;
     const before = cur[objIndex] ?? 0;
-    if (before >= obj.target) return;
-    cur[objIndex] = Math.min(obj.target, before + amount);
+    if (before < obj.target) cur[objIndex] = Math.min(obj.target, before + amount);
     const stillActive = def.id in this.active;
     if (stillActive && def.objectives.every((o, i) => (cur[i] ?? 0) >= o.target)) {
       this.complete(def);
@@ -121,7 +120,6 @@ export class QuestSystem {
         if (!this.active[id]) break;
         const obj = def.objectives[i];
         if (this.objectiveMatches(obj, kind, data)) {
-          if (kind === 'riftDepth') this.active[id][i] = obj.target;
           this.advance(def, i, 1);
         }
       }
