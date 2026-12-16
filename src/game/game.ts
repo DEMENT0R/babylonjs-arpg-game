@@ -27,7 +27,7 @@ import { DIFFICULTIES, getDifficulty } from '../content/difficulties';
 import { bossForDepth, ENEMIES } from '../content/enemies';
 import { buyPriceFor, computeStats, equipSlotsForKind, sellPriceFor, slotAccepts, xpToNext } from './stats';
 import { getBase, makeStarterGear, rollItem, SLOT_LABELS, RARITY_INFO } from '../content/items';
-import { skillsForClass } from '../content/skills';
+import { SKILLS, skillsForClass } from '../content/skills';
 import { Player } from './player';
 import { Enemy, type EnemySpawnOpts } from './enemy';
 import { Combat } from './combat';
@@ -100,6 +100,8 @@ export class Game {
   private saveTimer = 0;
   private lastNoResToast = -10;
   private clickAttackTarget: Enemy | null = null;
+  private chasePending = false;
+  private lastChasePath = -10;
   private lastHoldPoint: Vec2 | null = null;
   private pendingInteract: PendingInteract | null = null;
   private titleCenter: Vec2 = { x: 0, z: 0 };
@@ -723,11 +725,15 @@ export class Game {
       const e = this.findEnemyAt(press);
       if (e) {
         this.clickAttackTarget = e;
+        this.chasePending = true;
+        this.lastChasePath = -10;
+        this.lastHoldPoint = null;
         this.pendingInteract = null;
         p.movePath = [];
         p.moveTarget = null;
-        p.tryCast(0, { x: e.pos.x, z: e.pos.z });
       } else {
+        // Клик не по земле (NPC/портал/дроп) не должен превращаться в «удержание земли».
+        this.lastHoldPoint = null;
         let acted = false;
         for (const n of this.npcs) {
           if (dist(press, n.pos) <= 2.0) {
@@ -767,23 +773,68 @@ export class Game {
     }
     if (input.lmbDown) {
       const t = this.clickAttackTarget;
-      if (t) {
-        if (t.dead || dist(t.pos, p.pos) > 17) {
-          this.clickAttackTarget = null;
-        } else {
-          p.tryCast(0, { x: t.pos.x, z: t.pos.z }, true);
-        }
-      } else if (input.device === 'kb' && input.pointerWorld && this.lastHoldPoint) {
+      if (t) this.chaseOrAttack(t, true);
+      else if (input.device === 'kb' && input.pointerWorld && this.lastHoldPoint) {
         if (dist(input.pointerWorld, this.lastHoldPoint) > 1.5) {
           this.setMoveTarget(input.pointerWorld);
           this.lastHoldPoint = { ...input.pointerWorld };
         }
       }
+    } else if (this.chasePending && this.clickAttackTarget) {
+      // Одиночный клик по далёкому врагу: дойти до дистанции удара и ударить один раз.
+      this.chaseOrAttack(this.clickAttackTarget, false);
     }
     for (let slot = 1; slot < 6; slot++) {
       if (input.isSlotHeld(slot)) this.castSlot(slot);
     }
     if (input.isSlotHeld(0)) this.castSlot(0);
+  }
+
+  /**
+   * Ведёт игрока к цели ЛКМ и бьёт основным навыком в радиусе действия
+   * (Diablo 3: удержание ЛКМ на враге преследует его, а не бьёт воздух с дистанции).
+   */
+  private chaseOrAttack(t: Enemy, held: boolean): void {
+    const p = this.player;
+    if (!p) return;
+    if (t.dead) {
+      this.clickAttackTarget = null;
+      this.chasePending = false;
+      return;
+    }
+    const d = dist(p.pos, t.pos);
+    if (d > 17) {
+      this.clickAttackTarget = null;
+      this.chasePending = false;
+      return;
+    }
+    const basic = SKILLS[p.def.skillIds[0]];
+    const melee = !!basic && basic.tags.includes('melee');
+    const attackRange = melee ? 2.75 : 13;
+    if (d > attackRange) {
+      if (held || this.chasePending) {
+        const destMoved = !p.moveTarget || dist(p.moveTarget, t.pos) > 1.4;
+        if (this.time - this.lastChasePath > 0.2 && (p.movePath.length === 0 || destMoved)) {
+          this.lastChasePath = this.time;
+          const dest = this.zone.nav.nearestWalkableWorld(t.pos.x, t.pos.z, 4);
+          if (dest) {
+            const path = this.zone.nav.findPath(p.pos, dest);
+            if (path.length > 0) {
+              p.movePath = path;
+              p.moveTarget = dest;
+            }
+          }
+        }
+      }
+      return;
+    }
+    // В зоне удара: останавливаемся и бьём (одиночный клик — один раз).
+    this.chasePending = false;
+    if (p.movePath.length > 0) {
+      p.movePath = [];
+      p.moveTarget = null;
+    }
+    p.tryCast(0, { x: t.pos.x, z: t.pos.z }, true);
   }
 
   private findEnemyAt(point: Vec2): Enemy | null {
@@ -1311,6 +1362,7 @@ export class Game {
     const char = this.char;
     if (!p || !char) return;
 
+    this.time += dt;
     this.tickVisuals(dt);
     char.playTime += dt;
     if (this.rift) this.rift.timer += dt;
