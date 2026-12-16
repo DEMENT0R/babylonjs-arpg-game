@@ -1,0 +1,68 @@
+// Встроенный набор SVG-иконок (без внешних ассетов). iconSvg(name) возвращает
+// разметку; цвет наследуется через currentColor.
+
+const ICONS: Record<string, string> = {
+  blade: '<path d="M4 20l3-1L18 8l2-4-4 2L5 17z"/><path d="M14 6l4 4"/><path d="M4 20l1-3"/>',
+  hammer: '<path d="M3 21l9-9"/><path d="M10 4l10 6-2.5 4.5-10-6z"/><path d="M8.5 20.5l-3-3"/>',
+  whirlwind: '<path d="M12 3a9 9 0 1 0 8.5 6"/><path d="M20.5 9L21 4l-4.5 1"/><path d="M12 8a4 4 0 1 0 4 4"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
+  shockwave: '<path d="M3 18h18"/><path d="M6 14a8 8 0 0 1 12 0"/><path d="M9 10a4 4 0 0 1 6 0"/><path d="M12 19V8"/><path d="M10 10l2-2 2 2"/>',
+  shout: '<path d="M4 10v4h3l4 4V6L7 10H4z"/><path d="M15 9a4 4 0 0 1 0 6"/><path d="M18 6a8 8 0 0 1 0 12"/>',
+  execute: '<path d="M4 20l8-8"/><path d="M12 4c4 1 7 4 8 8-4-1-7-1-10 2z"/><path d="M5 15l4 4"/>',
+  bolt: '<path d="M13 2L5 13h5l-1 9 8-12h-5z"/>',
+  orb: '<circle cx="12" cy="12" r="6"/><path d="M8 12a4 4 0 0 1 8 0"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>',
+  blink: '<circle cx="12" cy="12" r="2.5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><path d="M5 5l3 3M16 16l3 3M19 5l-3 3"/>',
+  frost: '<path d="M12 2v20M3.3 7l17.4 10M20.7 7L3.3 17"/><path d="M9 4l3 3 3-3M9 20l3-3 3 3"/>',
+  meteor: '<circle cx="16" cy="6" r="2.5"/><path d="M14 9L5 20"/><path d="M10 9l-3 5"/><path d="M16 12l-2 4"/><path d="M9 14l-2 2"/>',
+  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M12 7v9"/>',
+  shot: '<circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>',
+  multishot: '<path d="M5 19L18 5"/><path d="M13 5h5v5"/><path d="M5 12l10-3"/><path d="M11 11l4-2"/><path d="M5 19l8-15"/><path d="M11 6h4v4"/>',
+  roll: '<path d="M4 12a8 8 0 0 1 14-5"/><path d="M18 3v4h-4"/><path d="M20 12a8 8 0 0 1-14 5"/><path d="M6 21v-4h4"/>',
+  mine: '<circle cx="12" cy="12" r="5"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M18 6l-2.5 2.5M8.5 15.5L6 18"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>',
+  rain: '<path d="M4 3l2 6M10 2l2 6M16 3l2 6M6 12v8M12 11v9M18 12v8"/><path d="M4 17l2 3 2-3M10 17l2 3 2-3M16 17l2 3 2-3"/>',
+  vanish: '<path d="M3 3l18 18"/><path d="M10.5 5.5A7 7 0 0 1 21 12a7 7 0 0 1-2 4.9M6 7a7 7 0 0 0-3 5 7 7 0 0 0 11.5 5.2"/><circle cx="12" cy="12" r="2.5"/>',
+  strike: '<path d="M3 7l12 12M7 3l13 13M3 13l8 8"/>',
+  wave: '<path d="M3 12a9 9 0 0 1 18 0"/><path d="M6 15a6 6 0 0 1 12 0"/><path d="M9 18a3 3 0 0 1 6 0"/>',
+  heal: '<path d="M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 11c0 5.5-7 10-7 10z"/><path d="M12 9v6M9 12h6"/>',
+  spin: '<path d="M12 3a9 9 0 1 1-8.5 6"/><path d="M3 4v5h5"/><path d="M12 8l3 4-3 4-3-4z"/>',
+  serenity: '<path d="M12 21c-4.5 0-8-3-8-7 2.3 0 4.5.6 6.2 2.2C9.7 12.5 10.6 8.5 12 4c1.4 4.5 2.3 8.5 1.8 12.2C15.5 14.6 17.7 14 20 14c0 4-3.5 7-8 7z"/>',
+  bell: '<path d="M6 17h12l-2-3v-4a4 4 0 0 0-8 0v4z"/><path d="M10 20a2 2 0 0 0 4 0"/><path d="M12 3v3"/>',
+  potion: '<path d="M9 3h6M10 3v6l-4 7a3 3 0 0 0 2.6 4.5h6.8A3 3 0 0 0 18 16l-4-7V3"/><path d="M8 15h8"/>',
+  rift: '<path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 6a6 6 0 1 0 6 6"/><circle cx="12" cy="12" r="2"/>',
+  skull: '<path d="M12 3a8 8 0 0 0-8 8c0 3 2 5 4 6v3h8v-3c2-1 4-3 4-6a8 8 0 0 0-8-8z"/><circle cx="9" cy="11" r="1.5" fill="currentColor"/><circle cx="15" cy="11" r="1.5" fill="currentColor"/><path d="M10 17v3M14 17v3"/>',
+  coin: '<circle cx="12" cy="12" r="8"/><path d="M9 9l3-3 3 3-3 3z"/><path d="M9 15h6M12 12v6"/>',
+  star: '<path d="M12 3l2.7 5.8 6.3.8-4.6 4.4 1.2 6.2L12 17.3 6.4 20.2 7.6 14 3 9.6l6.3-.8z"/>',
+  map: '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/>',
+  bag: '<path d="M5 8h14l1 12H4z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
+  book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19a2 2 0 0 1 2-2h13"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/>',
+  quest: '<path d="M12 2l10 10-10 10L2 12z"/><path d="M12 7v7M12 17v.5"/>',
+  talk: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
+  shop: '<path d="M4 9l2-5h12l2 5"/><path d="M4 9h16v11H4z"/><path d="M9 20v-6h6v6"/>',
+  portal: '<ellipse cx="12" cy="12" rx="7" ry="10"/><ellipse cx="12" cy="12" rx="3" ry="5"/>',
+  weapon: '<path d="M5 4l12 12"/><path d="M19 4L7 16"/><path d="M3 21l4-4M21 21l-4-4"/><path d="M15 17l2-2 2 2"/>',
+  helm: '<path d="M5 13a7 7 0 0 1 14 0v6h-4v-4H9v4H5z"/><path d="M5 13h14"/>',
+  chest: '<path d="M7 3h10l3 5-2 3v9H6v-9L4 8z"/><path d="M6 11h12M12 11v6"/>',
+  gloves: '<path d="M7 21V9l2-5 2 3V3h2v4l2-3 2 5v12z"/><path d="M7 15h9"/>',
+  boots: '<path d="M8 3h5v9l5 4v4H7v-8l1-1z"/><path d="M7 17h11"/>',
+  ring: '<circle cx="12" cy="15" r="5"/><path d="M9 7l3-4 3 4-3 3z"/>',
+  amulet: '<path d="M6 3c0 5 2 8 6 8s6-3 6-8"/><circle cx="12" cy="15" r="4"/><circle cx="12" cy="15" r="1.2" fill="currentColor"/>',
+  elite: '<path d="M4 18h16l1-9-5 3-4-7-4 7-5-3z"/>',
+  boss: '<path d="M12 5a7 7 0 0 0-7 7c0 3 1.5 4.5 3.5 5.5V20h7v-2.5c2-1 3.5-2.5 3.5-5.5A7 7 0 0 0 12 5z"/><path d="M5 6L3 2M19 6l2-4"/><circle cx="9.5" cy="12" r="1.3" fill="currentColor"/><circle cx="14.5" cy="12" r="1.3" fill="currentColor"/>',
+  loot: '<path d="M12 3l7 7-7 11-7-11z"/><path d="M12 10l7 0M5 10h7"/>',
+  close: '<path d="M5 5l14 14M19 5L5 19"/>',
+  mouse: '<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/>',
+  keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+  gamepad: '<path d="M6 8h12a4 4 0 0 1 4 4l-1 5a2 2 0 0 1-3.5 1L15 15H9l-2.5 3A2 2 0 0 1 3 17l-1-5a4 4 0 0 1 4-4z"/><path d="M8 11v3M6.5 12.5h3M15.5 11.5h.01M17.5 13.5h.01"/>',
+  touch: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>',
+  sound: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  shieldFull: '<path d="M12 2l8 3v7c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V5z"/><path d="M9 12l2 2 4-5"/>',
+  rune: '<circle cx="12" cy="12" r="8"/><path d="M12 4v16M8 8l4 4 4-4M8 16l4-4 4 4"/>',
+};
+
+export function iconSvg(name: string, cls = 'ico'): string {
+  const body = ICONS[name] ?? ICONS.rune;
+  return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+}
+
+export const ICON_NAMES = Object.keys(ICONS);
