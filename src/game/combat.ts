@@ -4,6 +4,7 @@ import { clamp, dist, norm2 } from '../types';
 import type { Game } from './game';
 import type { Enemy } from './enemy';
 import type { Player } from './player';
+import type { SfxName } from '../core/audio';
 
 export interface MeleeOpts {
   color?: string;
@@ -248,6 +249,7 @@ export class Combat {
     if (crit) raw *= 1 + s.critDamage;
     const pos = { x: enemy.pos.x, z: enemy.pos.z };
     enemy.takeDamage(raw, { crit, fromPlayer: true });
+    if (crit) this.game.audio.play('crit', { vol: 0.85 });
     if (!p.dead) {
       if (s.lifeOnHit > 0) p.heal(s.lifeOnHit, true);
       if (s.special.lifeSteal) p.heal(raw * (s.special.lifeSteal / 100), true);
@@ -262,7 +264,7 @@ export class Combat {
     return raw;
   }
 
-  explodeImmediate(pos: Vec2, radius: number, mult: number, opts: { color?: string; shake?: number; canProcCritNova?: boolean; sfx?: 'explosion' | 'stomp' | null } = {}): number {
+  explodeImmediate(pos: Vec2, radius: number, mult: number, opts: { color?: string; shake?: number; canProcCritNova?: boolean; sfx?: SfxName | null } = {}): number {
     const color = opts.color ?? '#ffb347';
     let hits = 0;
     for (const e of this.game.enemies) {
@@ -296,6 +298,7 @@ export class Combat {
     const crit = this.game.rng.chance(clamp(s.critChance + bm.critChanceAdd, 0, 1));
     if (crit) raw *= 1 + s.critDamage;
     enemy.takeDamage(raw, { crit, fromPlayer: true });
+    if (crit) this.game.audio.play('crit', { vol: 0.7 });
     if (s.lifeOnHit > 0) p.heal(s.lifeOnHit, true);
     if (s.special.lifeSteal) p.heal(raw * (s.special.lifeSteal / 100), true);
   }
@@ -304,8 +307,18 @@ export class Combat {
     const color = opts.color ?? '#ffb347';
     const tags = this.castTags.slice();
     const run = () => {
-      const sfx: 'explosion' | 'stomp' = opts.fx === 'bell' || opts.fx === 'slam' ? 'stomp' : 'explosion';
-      this.explodeImmediate(pos, radius, mult, { color, shake: opts.shake, sfx });
+      const impactByFx: Record<string, SfxName> = {
+        slam: 'slam',
+        spin: 'whirl',
+        meteor: 'meteorImpact',
+        mine: 'mineBlast',
+        rain: 'rainBlast',
+        bell: 'bellToll',
+        nova: 'nova',
+      };
+      const impactSfx: SfxName = (opts.fx && impactByFx[opts.fx]) || 'explosion';
+      const hits = this.explodeImmediate(pos, radius, mult, { color, shake: opts.shake, sfx: impactSfx });
+      if (hits > 0) this.game.audio.play('hit');
       for (const e of this.game.enemies) {
         if (e.dead) continue;
         if (dist(e.pos, pos) > radius + e.radius) continue;
@@ -337,7 +350,7 @@ export class Combat {
     const d = norm2(dir);
     const color = opts.color ?? '#ffb347';
     this.game.fx.slash(origin, d, range, color, arcDeg);
-    this.game.audio.play('swing');
+    this.game.audio.play(opts.fx === 'slam' ? 'execute' : 'swing');
     const cosHalf = Math.cos((arcDeg * Math.PI) / 360);
     let hits = 0;
     for (const e of this.game.enemies) {
@@ -398,7 +411,10 @@ export class Combat {
       });
     }
     if (opts.owner === 'player') {
-      this.game.audio.play(opts.kind === 'bullet' ? 'shoot' : 'bolt');
+      const kind = opts.kind ?? 'bolt';
+      const launch: SfxName =
+        kind === 'bullet' ? (count > 1 ? 'shotgun' : 'shoot') : kind === 'orb' ? 'orb' : kind === 'wave' ? 'wave' : 'bolt';
+      this.game.audio.play(launch);
     }
   }
 
@@ -458,7 +474,7 @@ export class Combat {
     }
     player.model.setPosition(player.pos.x, player.pos.z);
     this.game.fx.ring(player.pos, color, { radius: 1.5, duration: 0.3 });
-    this.game.audio.play('swing');
+    this.game.audio.play('dash');
     if (hitIds.size > 0) {
       this.game.audio.play('hit');
       this.game.render.addShake(opts.shake ?? 3);
@@ -482,7 +498,7 @@ export class Combat {
     this.game.fx.burst(old, '#57d6ff', { count: 8, speed: 3, size: 0.2, life: 0.35, y: 1.0 });
     this.game.fx.ring(p.pos, '#57d6ff', { radius: 2.4, duration: 0.42 });
     p.model.setPosition(p.pos.x, p.pos.z);
-    this.game.audio.play('bolt');
+    this.game.audio.play('blink');
     return true;
   }
 
@@ -500,7 +516,7 @@ export class Combat {
     player.addBuff(mods);
     this.game.fx.ring(player.pos, player.def.palette.accent, { radius: 2.3, duration: 0.55, startScale: 0.25, endScale: 1 });
     this.game.fx.burst(player.pos, player.def.palette.accent, { count: 10, speed: 2.4, size: 0.2, life: 0.6, y: 1.0, up: 1.4, gravity: -1 });
-    this.game.audio.play('equip');
+    this.game.audio.play('buff');
   }
 
   stunEnemy(e: Enemy, duration: number): void {

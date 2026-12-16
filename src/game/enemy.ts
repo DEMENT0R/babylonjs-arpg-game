@@ -10,6 +10,7 @@ import { ENEMIES, ELITE_AFFIXES, type BossInfo, type EliteAffixDef, type EnemyDe
 import { getDifficulty } from '../content/difficulties';
 import { createCharacter, type CharacterModel, type CharacterStyle, type WeaponVisual } from '../engine/characters';
 import type { Game } from './game';
+import type { SfxName, SfxOpts } from '../core/audio';
 
 export interface EnemySpawnOpts {
   depth?: number;
@@ -83,6 +84,8 @@ export class Enemy {
   private auraMesh: Mesh | null = null;
   private auraMat: StandardMaterial | null = null;
   private auraBaseAlpha = 0.4;
+  private wasAggro = false;
+  private stepTimer = 0;
 
   constructor(game: Game, defId: string, pos: Vec2, opts: EnemySpawnOpts = {}) {
     this.game = game;
@@ -169,6 +172,25 @@ export class Enemy {
     this.auraMat = mat;
   }
 
+  /** Пространственный SFX: панорама по X относительно игрока и затухание по дистанции. */
+  private sfx(name: SfxName, opts: SfxOpts = {}): void {
+    const p = this.game.player;
+    if (!p) {
+      this.game.audio.play(name, opts);
+      return;
+    }
+    const dx = this.pos.x - p.pos.x;
+    const dz = this.pos.z - p.pos.z;
+    const d = Math.hypot(dx, dz);
+    const pan = Math.max(-0.75, Math.min(0.75, dx / 15));
+    const falloff = Math.max(0.35, Math.min(1, 1 - d / 30));
+    this.game.audio.play(name, {
+      ...opts,
+      vol: (opts.vol ?? 1) * falloff,
+      pan: opts.pan ?? pan,
+    });
+  }
+
   hasAffix(id: string): boolean {
     return this.affixes.some((a) => a.id === id);
   }
@@ -250,7 +272,15 @@ export class Enemy {
       fx.ring(this.pos, '#ffffff', { radius: 6, duration: 0.8 });
       this.game.render.addShake(12);
     }
-    this.game.audio.play('enemyDeath');
+    if (this.isBoss) {
+      this.sfx('bossDeath', { vol: 1.1 });
+    } else if (this.def.model === 'hound') {
+      this.sfx('enemyDeath', { variant: 1, vol: 0.85 });
+    } else if (this.def.model === 'brute') {
+      this.sfx('enemyDeath', { variant: 2, vol: 0.95 });
+    } else {
+      this.sfx('enemyDeath', { variant: 0, vol: 0.85 });
+    }
     this.game.onEnemyKilled(this);
   }
 
@@ -264,6 +294,14 @@ export class Enemy {
       this.model.update(dt);
       if (this.deathT <= 0) this.removeMe = true;
       return;
+    }
+
+    if (this.aggro && !this.wasAggro) {
+      this.wasAggro = true;
+      if (!this.isBoss && !this.isSummon) {
+        const v = this.def.model === 'hound' ? 1 : this.def.model === 'brute' ? 2 : 0;
+        this.sfx('enemyAlert', { variant: v, vol: this.elite ? 0.95 : 0.8 });
+      }
     }
 
     if (this.auraMesh && this.auraMat) {
@@ -322,7 +360,7 @@ export class Enemy {
     if (this.elite && this.elitePowerCd <= 0) {
       if (this.hasAffix('electrified') && dToP < 12) {
         this.game.fx.lightning(this.pos, player.pos, '#7fd8ff');
-        this.game.audio.play('lightning');
+        this.sfx('lightning', { vol: 0.8 });
         const dealt = this.game.combat.damagePlayer(this.damage * 0.55, this, false);
         this.onDealtDamage(dealt);
         this.elitePowerCd = 2.9;
@@ -336,9 +374,13 @@ export class Enemy {
       const frac = this.hp / this.maxHp;
       if (this.summonPhase === 0 && frac <= 0.66) {
         this.summonPhase = 1;
+        this.sfx('bossPhase');
+        this.game.render.addShake(6);
         this.summonAdds();
       } else if (this.summonPhase === 1 && frac <= 0.33) {
         this.summonPhase = 2;
+        this.sfx('bossPhase', { rate: 0.9 });
+        this.game.render.addShake(7);
         this.summonAdds();
       }
     }
@@ -438,6 +480,18 @@ export class Enemy {
 
     this.movingBlend += ((moving ? 1 : 0) - this.movingBlend) * Math.min(1, dt * 10);
     this.model.moving = this.movingBlend > 0.07 ? this.movingBlend : 0;
+    const heavy = this.isBoss || this.def.archetype === 'brute';
+    if (heavy) {
+      if (moving && dToP < 20) {
+        this.stepTimer -= dt;
+        if (this.stepTimer <= 0) {
+          this.sfx('stepHeavy', { vol: this.isBoss ? 0.95 : 0.6, rate: this.isBoss ? 0.82 : 0.96 });
+          this.stepTimer = this.isBoss ? 0.52 : 0.38;
+        }
+      } else {
+        this.stepTimer = Math.min(this.stepTimer, 0.08);
+      }
+    }
     this.model.setPosition(this.pos.x, this.pos.z);
     this.model.face(this.facing.x, this.facing.z);
     this.model.update(dt);
@@ -449,6 +503,11 @@ export class Enemy {
     this.windupT = (this.def.windup / (fast ? 1.25 : 1)) * (kind === 'aoe' && this.isBoss ? 1.05 : 1);
     this.attackCd = (this.def.attackCooldown / (fast ? 1.25 : 1)) + this.windupT;
     this.windupPos = this.game.player ? { ...this.game.player.pos } : { ...this.pos };
+    this.sfx('enemyWindup', {
+      variant: kind === 'aoe' ? 2 : kind === 'ranged' ? 1 : 0,
+      vol: this.isBoss ? 1.05 : this.elite ? 0.8 : 0.55,
+      rate: fast ? 1.15 : 1,
+    });
     if (kind === 'aoe') {
       const radius = this.def.aoe?.radius ?? 3;
       this.game.fx.telegraph(this.windupPos, radius, this.windupT, this.def.palette.accent);
@@ -469,7 +528,7 @@ export class Enemy {
       const d = dist(this.pos, player.pos);
       this.game.fx.slash(this.pos, this.facing, this.def.attackRange + 0.7, color, 100);
       if (d <= this.def.attackRange + player.radius + 0.6) {
-        this.game.audio.play('hit');
+        this.sfx('playerHurt', { vol: 0.95 });
         const dealt = this.game.combat.damagePlayer(this.damage, this, true);
         this.onDealtDamage(dealt);
         if (this.hasAffix('chilling') && dealt > 0) player.applySlow(0.7, 2);
@@ -489,11 +548,11 @@ export class Enemy {
         radius: 0.45,
         kind: r.count > 1 ? 'orb' : 'bolt',
       });
-      this.game.audio.play('shoot');
+      this.sfx('enemyShoot', { variant: r.count > 1 ? 1 : 0, vol: this.isBoss ? 1 : 0.72 });
     } else if (kind === 'aoe') {
       const aoe = this.def.aoe ?? { radius: 3, delay: 0.7 };
       this.game.fx.explosion(this.windupPos, aoe.radius, color);
-      this.game.audio.play('stomp');
+      this.sfx('stomp', { vol: this.isBoss ? 1.1 : 0.8 });
       this.game.render.addShake(this.isBoss ? 9 : 5);
       this.model.playAttack();
       if (dist(player.pos, this.windupPos) <= aoe.radius + player.radius * 0.4) {
@@ -518,7 +577,7 @@ export class Enemy {
         this.game.fx.portalBurst(p, this.def.palette.accent);
       }
     }
-    this.game.audio.play('portal');
+    this.sfx('portal', { rate: 0.82, vol: 0.85 });
     this.game.toast(`${this.name} призывает подмогу!`, 'warn');
   }
 

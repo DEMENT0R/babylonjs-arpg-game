@@ -121,6 +121,7 @@ export const SKILLS: Record<string, SkillDef> = {
     cooldown: 20,
     tags: ['buff', 'aoe'],
     cast(ctx) {
+      ctx.game.audio.play('roar', { vol: 0.5, rate: 1.35 });
       ctx.combat.explodeAt(ctx.player.pos, 6.2, 0.45, { color: '#ffb347', knockback: 3.5, shake: 5 });
       ctx.combat.buff(ctx.player, {
         id: 'br_cry',
@@ -237,6 +238,7 @@ export const SKILLS: Record<string, SkillDef> = {
     cooldown: 9,
     tags: ['spell', 'aoe'],
     cast(ctx) {
+      ctx.game.audio.play('frost');
       ctx.combat.explodeAt(ctx.player.pos, 5.8, 1.2, {
         color: '#8fe6ff',
         slow: { factor: 0.45, duration: 3.5 },
@@ -257,6 +259,7 @@ export const SKILLS: Record<string, SkillDef> = {
     tags: ['spell', 'aoe'],
     cast(ctx) {
       const target = clampAim(ctx.player.pos, ctx.aimPoint, 14);
+      ctx.game.audio.play('meteorWarn');
       ctx.combat.explodeAt(target, 5.2, 3.4, {
         delay: 0.85,
         color: '#ff8a3c',
@@ -278,6 +281,7 @@ export const SKILLS: Record<string, SkillDef> = {
     cooldown: 18,
     tags: ['buff'],
     cast(ctx) {
+      ctx.game.audio.play('shield');
       ctx.combat.buff(ctx.player, {
         id: 'nr_shield',
         name: 'Энергощит',
@@ -378,6 +382,7 @@ export const SKILLS: Record<string, SkillDef> = {
     tags: ['ranged', 'aoe'],
     cast(ctx) {
       const target = clampAim(ctx.player.pos, ctx.aimPoint, 9);
+      ctx.game.audio.play('mineArm');
       ctx.combat.explodeAt(target, 3.6, 2.4, {
         delay: 0.65,
         color: '#ff4d9a',
@@ -401,6 +406,7 @@ export const SKILLS: Record<string, SkillDef> = {
     tags: ['ranged', 'aoe'],
     cast(ctx) {
       const target = clampAim(ctx.player.pos, ctx.aimPoint, 14);
+      ctx.game.audio.play('rainWarn');
       ctx.combat.explodeAt(target, 5.4, 2.9, {
         delay: 0.5,
         color: '#ff8ab8',
@@ -422,6 +428,7 @@ export const SKILLS: Record<string, SkillDef> = {
     cooldown: 16,
     tags: ['buff'],
     cast(ctx) {
+      ctx.game.audio.play('vanish');
       ctx.combat.buff(ctx.player, {
         id: 'op_vanish',
         name: 'Плащ теней',
@@ -528,6 +535,7 @@ export const SKILLS: Record<string, SkillDef> = {
     tags: ['spell', 'aoe'],
     cast(ctx) {
       const target = clampAim(ctx.player.pos, ctx.aimPoint, 11);
+      ctx.game.audio.play('bellWarn');
       ctx.combat.explodeAt(target, 4.6, 2.6, {
         delay: 0.35,
         color: '#ffd75e',
@@ -550,6 +558,7 @@ export const SKILLS: Record<string, SkillDef> = {
     cooldown: 16,
     tags: ['buff'],
     cast(ctx) {
+      ctx.game.audio.play('shield', { rate: 1.25, vol: 0.75 });
       ctx.combat.buff(ctx.player, {
         id: 'wd_serenity',
         name: 'Безмятежность',

@@ -365,6 +365,7 @@ export class Game {
     this.render.setCameraMode('follow');
     this.render.snapCamera(gen.playerSpawn.x, gen.playerSpawn.z);
     this.audio.setMood('rift');
+    this.audio.play('portalEnter');
     this.state = 'playing';
     this.ui.showHUD();
     this.ui.banner(gen.name.toUpperCase(), `Глубина ${depth} · ${getDifficulty(char.difficulty).name}`, 'zone');
@@ -382,7 +383,7 @@ export class Game {
       }
     }
     this.enterHub();
-    this.audio.play('portal');
+    this.audio.play('portalEnter');
     this.toast('Вы вернулись в Ковчег', 'info');
     this.saveGame();
   }
@@ -914,7 +915,7 @@ export class Game {
       if (name === 'settings' || name === 'controls') {
         this.panel = name;
         this.ui.openPanel(name);
-        this.audio.play('ui');
+        this.audio.play('uiOpen');
       }
       return;
     }
@@ -935,7 +936,7 @@ export class Game {
     this.input.consumeRmbPress();
     this.panel = name;
     this.ui.openPanel(name);
-    this.audio.play('ui');
+    this.audio.play('uiOpen');
   }
 
   closePanel(): void {
@@ -947,12 +948,12 @@ export class Game {
       this.panel = this.subPanelReturn;
       this.subPanelReturn = null;
       this.ui.openPanel(this.panel);
-      this.audio.play('ui');
+      this.audio.play('uiClose');
       return;
     }
     this.panel = null;
     this.ui.closePanel();
-    this.audio.play('ui');
+    this.audio.play('uiClose');
     if (this.state === 'playing') {
       this.ui.refreshQuests();
       this.saveSoon();
@@ -1082,7 +1083,7 @@ export class Game {
     }
     char.stash[idx] = item;
     char.inventory[invIndex] = null;
-    this.audio.play('equip');
+    this.audio.play('stash');
     this.onInventoryChanged();
     return true;
   }
@@ -1100,7 +1101,7 @@ export class Game {
     }
     char.inventory[idx] = item;
     char.stash[stashIndex] = null;
-    this.audio.play('equip');
+    this.audio.play('stash');
     this.onInventoryChanged();
     return true;
   }
@@ -1127,7 +1128,7 @@ export class Game {
     char.gold -= price;
     stock.splice(stockIndex, 1);
     char.inventory[idx] = item;
-    this.audio.play('gold');
+    this.audio.play('shopBuy');
     this.onInventoryChanged();
     return true;
   }
@@ -1142,7 +1143,7 @@ export class Game {
     const price = sellPriceFor(item);
     char.inventory[invIndex] = null;
     char.gold += price;
-    this.audio.play('gold');
+    this.audio.play('shopSell');
     this.toast(`Продано: ${item.name} (+${price})`, 'info');
     this.onInventoryChanged();
     return true;
@@ -1261,6 +1262,18 @@ export class Game {
     this.input.update();
     const active = this.state === 'playing' && this.panel === null;
     const p = this.player;
+
+    if (this.state === 'playing' && this.panel === null && p && !p.dead) {
+      const danger =
+        !!this.activeBoss && !this.activeBoss.dead
+          ? true
+          : this.enemies.some((e) => !e.dead && e.aggro && dist(e.pos, p.pos) < 16);
+      this.audio.setCombat(danger);
+      this.audio.setLowHealth(p.hp / Math.max(1, p.stats.life) < 0.3);
+    } else {
+      this.audio.setCombat(false);
+      this.audio.setLowHealth(false);
+    }
 
     if (active && p) {
       this.handleInput();

@@ -180,6 +180,13 @@ export class LootManager {
       drop.mats.push(beamMat);
     }
     this.drops.push(drop);
+    if (item.rarity === 'legendary' || item.rarity === 'set') {
+      const pl = this.game.player;
+      if (pl) {
+        const d = dist(pl.pos, p);
+        if (d < 26) this.game.audio.play('dropLegendary', { vol: Math.max(0.35, 1 - d / 34) });
+      }
+    }
   }
 
   dropItemFromInventory(item: Item, pos: Vec2): void {
@@ -324,7 +331,7 @@ export class LootManager {
       player.heal(healAmt, true);
       game.showNumber(player.pos, 2.1, `+${Math.round(healAmt)}`, 'heal');
       game.fx.heal(drop.pos, '#ff6677');
-      game.audio.play('pickup');
+      game.audio.play('pickup', { variant: 1, rate: 0.8 });
       this.removeDrop(drop);
       return true;
     }
@@ -340,7 +347,8 @@ export class LootManager {
       return false;
     }
     char.inventory[idx] = item;
-    game.audio.play('pickup');
+    const rarityIdx = item.rarity === 'magic' ? 1 : item.rarity === 'rare' ? 2 : item.rarity === 'legendary' ? 3 : item.rarity === 'set' ? 4 : 0;
+    game.audio.play('pickup', { variant: rarityIdx });
     game.onInventoryChanged();
     this.removeDrop(drop);
     return true;

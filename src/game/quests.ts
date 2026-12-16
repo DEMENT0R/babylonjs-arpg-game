@@ -83,6 +83,7 @@ export class QuestSystem {
     if (stillActive && def.objectives.every((o, i) => (cur[i] ?? 0) >= o.target)) {
       this.complete(def);
     } else {
+      this.game.audio.play('questProgress');
       this.game.ui.refreshQuests();
       this.game.ui.refreshQuestLog();
     }

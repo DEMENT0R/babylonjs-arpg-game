@@ -42,6 +42,7 @@ export class Player {
   private faceLockT = 0;
   private movingBlend = 0;
   private stuckT = 0;
+  private stepTimer = 0;
 
   constructor(game: Game, data: CharacterData) {
     this.game = game;
@@ -151,6 +152,7 @@ export class Player {
     }
     this.hp -= dmg;
     this.model.setFlash(true);
+    this.game.audio.play('playerHurt', { vol: Math.min(1.05, 0.65 + (dmg / Math.max(80, this.stats.life)) * 1.4) });
     this.game.showNumber(this.pos, 2.0, `-${Math.round(dmg)}`, 'player');
     this.game.render.addShake(Math.min(4, dmg / Math.max(1, this.stats.life) * 40));
     if (this.stats.special.thorns && source && melee && !source.dead) {
@@ -254,6 +256,20 @@ export class Player {
 
     this.movingBlend += ((moving ? 1 : 0) - this.movingBlend) * Math.min(1, dt * 12);
     this.model.moving = this.movingBlend > 0.06 ? this.movingBlend : 0;
+    if (moving) {
+      this.stepTimer -= dt;
+      if (this.stepTimer <= 0) {
+        const heavy = this.def.bodyStyle === 'heavy' || this.def.bodyStyle === 'armored';
+        this.game.audio.play('step', {
+          variant: heavy ? 1 : 0,
+          vol: heavy ? 1 : 0.85,
+          rate: (0.92 + Math.random() * 0.16) * (heavy ? 0.92 : 1),
+        });
+        this.stepTimer = (heavy ? 0.36 : 0.3) * Math.min(1.4, Math.max(0.62, 6.6 / Math.max(3.5, speed)));
+      }
+    } else {
+      this.stepTimer = Math.min(this.stepTimer, 0.07);
+    }
     this.model.setPosition(this.pos.x, this.pos.z, 0);
     this.model.face(this.facing.x, this.facing.z);
     this.model.update(dt);
@@ -333,7 +349,7 @@ export class Player {
     }
     this.model.playCast();
     this.game.fx.ring(this.pos, this.def.palette.accent, { radius: 1.3, duration: 0.3 });
-    this.game.audio.play('swing');
+    this.game.audio.play('evade');
     return true;
   }
 
