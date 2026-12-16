@@ -38,10 +38,22 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   a_vest: { id: 'a_vest', name: 'Бронежилет', slot: 'chest', icon: 'chest', armor: 28, price: 12 },
   a_coat: { id: 'a_coat', name: 'Бронепальто', slot: 'chest', icon: 'chest', armor: 22, price: 11 },
   a_robe: { id: 'a_robe', name: 'Техно-мантия', slot: 'chest', icon: 'chest', armor: 16, price: 10 },
+  a_shoulders: { id: 'a_shoulders', name: 'Тактические наплечники', slot: 'shoulders', icon: 'shoulders', armor: 8, price: 6 },
+  a_mantle: { id: 'a_mantle', name: 'Тканевые наплечники', slot: 'shoulders', icon: 'shoulders', armor: 6, price: 5 },
+  a_bracers: { id: 'a_bracers', name: 'Наручи', slot: 'wrists', icon: 'wrists', armor: 6, price: 5 },
+  a_wristtech: { id: 'a_wristtech', name: 'Энергонаручи', slot: 'wrists', icon: 'wrists', armor: 5, price: 5 },
+  a_belt: { id: 'a_belt', name: 'Штурмовой пояс', slot: 'waist', icon: 'waist', armor: 7, price: 6 },
+  a_sash: { id: 'a_sash', name: 'Техно-пояс', slot: 'waist', icon: 'waist', armor: 5, price: 5 },
+  a_legs: { id: 'a_legs', name: 'Тактические штаны', slot: 'legs', icon: 'legs', armor: 12, price: 8 },
+  a_platedlegs: { id: 'a_platedlegs', name: 'Бронированные поножи', slot: 'legs', icon: 'legs', armor: 15, price: 9 },
+  o_shield: { id: 'o_shield', name: 'Тактический щит', slot: 'offhand', icon: 'shield', armor: 14, price: 8 },
+  o_relic: { id: 'o_relic', name: 'Реликварий', slot: 'offhand', icon: 'rune', armor: 5, price: 8 },
+  o_core: { id: 'o_core', name: 'Энергоядро', slot: 'offhand', icon: 'orb', armor: 4, price: 8 },
+  o_tome: { id: 'o_tome', name: 'Технофолиант', slot: 'offhand', icon: 'book', armor: 4, price: 8 },
+  a_wraps: { id: 'a_wraps', name: 'Боевые обмотки', slot: 'gloves', icon: 'gloves', armor: 7, price: 5 },
   a_gloves: { id: 'a_gloves', name: 'Боевые перчатки', slot: 'gloves', icon: 'gloves', armor: 8, price: 5 },
-  a_wraps: { id: 'a_wraps', name: 'Наручи', slot: 'gloves', icon: 'gloves', armor: 7, price: 5 },
   a_boots: { id: 'a_boots', name: 'Штурмовые ботинки', slot: 'boots', icon: 'boots', armor: 9, price: 5 },
-  a_greaves: { id: 'a_greaves', name: 'Поножи', slot: 'boots', icon: 'boots', armor: 10, price: 5 },
+  a_greaves: { id: 'a_greaves', name: 'Бронированные ботинки', slot: 'boots', icon: 'boots', armor: 10, price: 5 },
   j_ring: { id: 'j_ring', name: 'Кольцо', slot: 'ring', icon: 'ring', price: 8 },
   j_amulet: { id: 'j_amulet', name: 'Амулет', slot: 'amulet', icon: 'amulet', price: 9 },
 };
@@ -56,9 +68,14 @@ export const RARITY_INFO: Record<ItemRarity, { label: string; color: string }> =
 
 export const SLOT_LABELS: Record<ItemSlotKind, string> = {
   weapon: 'Оружие',
+  offhand: 'Левая рука',
   head: 'Голова',
+  shoulders: 'Плечи',
   chest: 'Торс',
+  wrists: 'Запястья',
   gloves: 'Кисти рук',
+  waist: 'Пояс',
+  legs: 'Ноги',
   boots: 'Ступни',
   ring: 'Палец',
   amulet: 'Шея',
@@ -66,9 +83,14 @@ export const SLOT_LABELS: Record<ItemSlotKind, string> = {
 
 export const EQUIP_SLOT_LABELS: Record<string, string> = {
   weapon: 'Оружие',
+  offhand: 'Левая рука',
   head: 'Голова',
+  shoulders: 'Плечи',
   chest: 'Торс',
+  wrists: 'Запястья',
   gloves: 'Кисти рук',
+  waist: 'Пояс',
+  legs: 'Ноги',
   boots: 'Ступни',
   ring1: 'Кольцо I',
   ring2: 'Кольцо II',
@@ -87,9 +109,9 @@ interface AffixDef {
   allowed?: ItemSlotKind[];
 }
 
-const ARMOR_SLOTS: ItemSlotKind[] = ['head', 'chest', 'gloves', 'boots'];
+const ARMOR_SLOTS: ItemSlotKind[] = ['head', 'shoulders', 'chest', 'wrists', 'gloves', 'waist', 'legs', 'boots', 'offhand'];
 const JEWELRY: ItemSlotKind[] = ['ring', 'amulet'];
-const JEWEL_OR_ARMOR: ItemSlotKind[] = ['head', 'chest', 'gloves', 'boots', 'ring', 'amulet'];
+const JEWEL_OR_ARMOR: ItemSlotKind[] = [...ARMOR_SLOTS, 'ring', 'amulet'];
 
 const AFFIX_DEFS: AffixDef[] = [
   { stat: 'might', suffix: 'силы', min: 2, max: 4, perIlvl: 0.55, weight: 9 },
@@ -98,14 +120,14 @@ const AFFIX_DEFS: AffixDef[] = [
   { stat: 'vitality', suffix: 'живучести', min: 2, max: 4, perIlvl: 0.55, weight: 9 },
   { stat: 'life', suffix: 'жизни', min: 12, max: 24, perIlvl: 7, weight: 9, allowed: JEWEL_OR_ARMOR },
   { stat: 'armor', suffix: 'защиты', min: 6, max: 12, perIlvl: 4, weight: 7, allowed: JEWEL_OR_ARMOR },
-  { stat: 'critChance', suffix: 'точности', min: 1, max: 2.4, perIlvl: 0.05, weight: 5, pct: true, allowed: ['weapon', 'head', 'gloves', ...JEWELRY] },
+  { stat: 'critChance', suffix: 'точности', min: 1, max: 2.4, perIlvl: 0.05, weight: 5, pct: true, allowed: ['weapon', 'head', 'wrists', 'gloves', ...JEWELRY] },
   { stat: 'critDamage', suffix: 'сокрушения', min: 8, max: 16, perIlvl: 0.45, weight: 5, pct: true, allowed: ['weapon', 'gloves', ...JEWELRY] },
   { stat: 'attackSpeed', suffix: 'скорости', min: 2, max: 4, perIlvl: 0.06, weight: 5, pct: true, allowed: ['weapon', 'gloves', ...JEWELRY] },
   { stat: 'moveSpeed', suffix: 'стремительности', min: 3, max: 5, perIlvl: 0.05, weight: 4, pct: true, allowed: ['boots', ...JEWELRY] },
-  { stat: 'cooldownReduction', suffix: 'перезарядки', min: 2, max: 4, perIlvl: 0.06, weight: 4, pct: true, allowed: ['head', 'gloves', ...JEWELRY] },
-  { stat: 'resourceMax', suffix: 'запаса', min: 6, max: 12, perIlvl: 0.4, weight: 4, allowed: ['weapon', 'head', ...JEWELRY] },
-  { stat: 'resourceRegen', suffix: 'восполнения', min: 0.8, max: 1.6, perIlvl: 0.06, weight: 4, allowed: ['weapon', 'head', ...JEWELRY] },
-  { stat: 'skillDamage', suffix: 'мастерства', min: 4, max: 8, perIlvl: 0.25, weight: 5, pct: true, allowed: ['weapon', 'gloves', ...JEWELRY] },
+  { stat: 'cooldownReduction', suffix: 'перезарядки', min: 2, max: 4, perIlvl: 0.06, weight: 4, pct: true, allowed: ['head', 'shoulders', 'gloves', 'offhand', ...JEWELRY] },
+  { stat: 'resourceMax', suffix: 'запаса', min: 6, max: 12, perIlvl: 0.4, weight: 4, allowed: ['weapon', 'head', 'offhand', ...JEWELRY] },
+  { stat: 'resourceRegen', suffix: 'восполнения', min: 0.8, max: 1.6, perIlvl: 0.06, weight: 4, allowed: ['weapon', 'head', 'offhand', ...JEWELRY] },
+  { stat: 'skillDamage', suffix: 'мастерства', min: 4, max: 8, perIlvl: 0.25, weight: 5, pct: true, allowed: ['weapon', 'shoulders', 'chest', 'gloves', 'offhand', ...JEWELRY] },
   { stat: 'pickupRadius', suffix: 'сбора', min: 1, max: 2.5, perIlvl: 0.04, weight: 2, allowed: ['boots', ...JEWELRY] },
   { stat: 'magicFind', suffix: 'удачи', min: 6, max: 14, perIlvl: 0.35, weight: 2, pct: true, allowed: ['head', ...JEWELRY] },
   { stat: 'lifeOnHit', suffix: 'исцеления', min: 1, max: 3, perIlvl: 0.3, weight: 3, allowed: ['weapon', ...JEWELRY] },
@@ -192,7 +214,7 @@ export const LEGENDARY_DEFS: LegendaryDef[] = [
     name: 'Сердце Ковчега',
     baseId: 'a_vest',
     powerName: 'Живительный эликсир',
-    powerText: 'Зелье восстанавливает на 30% больше здоровья, его откат сокращён на 3 с.',
+    powerText: 'Зелье дополнительно восстанавливает 30% здоровья, его откат сокращён на 3 с.',
     flavor: 'Внутри брони всё ещё бьётся тёплый свет.',
     mods: { potionBonus: 0.3, potionCdReduce: 3 },
   },
@@ -242,6 +264,51 @@ export const LEGENDARY_DEFS: LegendaryDef[] = [
     mods: { goldMult: 0.5 },
   },
   {
+    id: 'leg_shoulders',
+    name: 'Оплечья Расплаты',
+    baseId: 'a_shoulders',
+    powerName: 'Ответный удар',
+    powerText: 'Возвращает атакующим 20% полученного урона.',
+    flavor: 'Каждый удар по ним возвращается вдвое громче.',
+    mods: { thorns: 20 },
+  },
+  {
+    id: 'leg_wrists',
+    name: 'Оковы Потока',
+    baseId: 'a_bracers',
+    powerName: 'Кровавый контур',
+    powerText: '2% нанесённого урона возвращается как здоровье.',
+    flavor: 'Ток крови в них не замирает даже в мёртвой тишине.',
+    mods: { lifeSteal: 2 },
+  },
+  {
+    id: 'leg_waist',
+    name: 'Пояс Расплаты',
+    baseId: 'a_belt',
+    powerName: 'Шипы Возмездия',
+    powerText: 'Возвращает атакующим 15% полученного урона.',
+    flavor: 'Затянут так туго, что каждый удар отдаётся эхом.',
+    mods: { thorns: 15 },
+  },
+  {
+    id: 'leg_legs',
+    name: 'Поножи Странника',
+    baseId: 'a_platedlegs',
+    powerName: 'Поступь бури',
+    powerText: 'Навыки с уроном по области наносят на 15% больше урона.',
+    flavor: 'Они прошли все глубины и ни разу не коснулись земли.',
+    mods: { aoeDamage: 15 },
+  },
+  {
+    id: 'leg_offhand',
+    name: 'Эгида Ковчега',
+    baseId: 'o_shield',
+    powerName: 'Гроза Разлома',
+    powerText: '+20% урона по элитным врагам и боссам.',
+    flavor: 'На щите всё ещё видны следы когтей Архитектора.',
+    mods: { eliteDamage: 20 },
+  },
+  {
     id: 'leg_hood',
     name: 'Капюшон Пустоты',
     baseId: 'a_hood',
@@ -270,13 +337,16 @@ export const SET_DEFS: SetDef[] = [
     name: 'Облачение Забвения',
     pieces: [
       { baseId: 'a_hood', name: 'Капюшон Забвения' },
+      { baseId: 'a_mantle', name: 'Наплечники Забвения' },
       { baseId: 'a_robe', name: 'Мантия Забвения' },
       { baseId: 'a_gloves', name: 'Перчатки Забвения' },
+      { baseId: 'a_legs', name: 'Штаны Забвения' },
       { baseId: 'a_boots', name: 'Сапоги Забвения' },
     ],
     bonuses: [
       { pieces: 2, text: '+12% к скорости атаки', mods: { attackSpeed: 12 } },
       { pieces: 3, text: '+20% к урону навыков', mods: { skillDamage: 20 } },
+      { pieces: 4, text: '+15% к шансу критического удара', mods: { critChance: 15 } },
     ],
   },
   {
@@ -284,13 +354,16 @@ export const SET_DEFS: SetDef[] = [
     name: 'Бастион Ковчега',
     pieces: [
       { baseId: 'a_helm', name: 'Шлем Бастиона' },
+      { baseId: 'a_shoulders', name: 'Наплечники Бастиона' },
       { baseId: 'a_vest', name: 'Броня Бастиона' },
       { baseId: 'a_gloves', name: 'Рукавицы Бастиона' },
-      { baseId: 'a_boots', name: 'Поножи Бастиона' },
+      { baseId: 'a_platedlegs', name: 'Поножи Бастиона' },
+      { baseId: 'a_boots', name: 'Ботинки Бастиона' },
     ],
     bonuses: [
       { pieces: 2, text: '+250 к здоровью, +150 к броне', mods: { life: 250, armor: 150 } },
       { pieces: 3, text: '+40 ко всем сопротивлениям, +15% к урону навыков', mods: { allResist: 40, skillDamage: 15 } },
+      { pieces: 4, text: '+30% к урону навыков, +100 к броне', mods: { skillDamage: 30, armor: 100 } },
     ],
   },
 ];
@@ -421,13 +494,18 @@ export function rollItem(rng: Rng, opts: RollOptions): Item {
 
   if (rarity === 'legendary') {
     const pool = LEGENDARY_DEFS.filter((l) => !opts.slotKind || getBase(l.baseId).slot === opts.slotKind);
-    const def = rng.pick(pool.length ? pool : LEGENDARY_DEFS);
-    const base = getBase(def.baseId);
-    const item = finishItem(rng, base, ilvl, 'legendary', rollAffixes(rng, ilvl, base.slot, 4), def.name, {
-      legendary: { id: def.id, name: def.powerName, text: def.powerText, flavor: def.flavor },
-      flavor: def.flavor,
-    });
-    return item;
+    if (!pool.length && opts.slotKind) {
+      // Для запрошенного слота нет легендарки — не подменяем предмет чужого слота.
+      rarity = 'rare';
+    } else {
+      const def = rng.pick(pool.length ? pool : LEGENDARY_DEFS);
+      const base = getBase(def.baseId);
+      const item = finishItem(rng, base, ilvl, 'legendary', rollAffixes(rng, ilvl, base.slot, 4), def.name, {
+        legendary: { id: def.id, name: def.powerName, text: def.powerText, flavor: def.flavor },
+        flavor: def.flavor,
+      });
+      return item;
+    }
   }
 
   if (rarity === 'set') {

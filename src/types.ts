@@ -67,9 +67,34 @@ export type StatKey =
 
 export type ItemRarity = 'common' | 'magic' | 'rare' | 'legendary' | 'set';
 
-export type ItemSlotKind = 'weapon' | 'head' | 'chest' | 'gloves' | 'boots' | 'ring' | 'amulet';
+export type ItemSlotKind =
+  | 'weapon'
+  | 'offhand'
+  | 'head'
+  | 'shoulders'
+  | 'chest'
+  | 'wrists'
+  | 'gloves'
+  | 'waist'
+  | 'legs'
+  | 'boots'
+  | 'ring'
+  | 'amulet';
 
-export type EquipSlot = 'weapon' | 'head' | 'chest' | 'gloves' | 'boots' | 'ring1' | 'ring2' | 'amulet';
+export type EquipSlot =
+  | 'weapon'
+  | 'offhand'
+  | 'head'
+  | 'shoulders'
+  | 'chest'
+  | 'wrists'
+  | 'gloves'
+  | 'waist'
+  | 'legs'
+  | 'boots'
+  | 'ring1'
+  | 'ring2'
+  | 'amulet';
 
 export interface AffixRoll {
   stat: StatKey;
