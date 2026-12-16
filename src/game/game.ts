@@ -1,0 +1,1371 @@
+import type {
+  BuffMods,
+  CharacterData,
+  EquipSlot,
+  Item,
+  ItemRarity,
+  LabelEntry,
+  NumberKind,
+  PanelName,
+  Vec2,
+} from '../types';
+import { clamp, dist } from '../types';
+import { AudioSys } from '../core/audio';
+import { SettingsStore, type Quality } from '../core/settings';
+import { clearSave, loadSave, newCharacterData, writeSave } from '../core/save';
+import { makeSeed, Rng } from '../core/rng';
+import { RenderScene } from '../engine/render';
+import { InputManager, type InputAction } from '../engine/input';
+import { ZoneView, createPortalVisual, type PortalVisual } from '../engine/zoneView';
+import { generateHub, generateRift, type GenZone } from '../engine/zoneGen';
+import { createCharacter, type CharacterModel } from '../engine/characters';
+import { CELL_SIZE, THEMES, themeForDepth } from '../content/zones';
+import { NPCS, NPC_MAP, type NpcDef } from '../content/npcs';
+import type { ClassId } from '../types';
+import { CLASSES } from '../content/classes';
+import { DIFFICULTIES, getDifficulty } from '../content/difficulties';
+import { bossForDepth, ENEMIES } from '../content/enemies';
+import { buyPriceFor, computeStats, equipSlotsForKind, sellPriceFor, slotAccepts, xpToNext } from './stats';
+import { getBase, makeStarterGear, rollItem, SLOT_LABELS, RARITY_INFO } from '../content/items';
+import { skillsForClass } from '../content/skills';
+import { Player } from './player';
+import { Enemy, type EnemySpawnOpts } from './enemy';
+import { Combat } from './combat';
+import { LootManager } from './loot';
+import { QuestSystem } from './quests';
+import { UI } from '../ui/ui';
+
+export type GameState = 'boot' | 'title' | 'classSelect' | 'playing';
+
+export interface RiftState {
+  depth: number;
+  difficulty: number;
+  seed: number;
+  quota: number;
+  progress: number;
+  guardianSpawned: boolean;
+  guardianKilled: boolean;
+  guardianUid: number | null;
+  timer: number;
+}
+
+interface NpcRuntime {
+  def: NpcDef;
+  pos: Vec2;
+  model: CharacterModel;
+}
+
+interface PortalRuntime {
+  kind: 'rift' | 'exit';
+  pos: Vec2;
+  visual: PortalVisual;
+}
+
+type PendingInteract = { kind: 'npc'; id: string } | { kind: 'portal'; id: 'rift' | 'exit' } | { kind: 'drop'; id: number };
+
+const MAX_LEVEL = 30;
+
+// Центральный оркестратор: состояние игры, зоны, бой, прогрессия, панели и
+// сохранение. Контент и системы подключаются через узкие публичные методы.
+export class Game {
+  readonly settings: SettingsStore;
+  readonly render: RenderScene;
+  readonly audio: AudioSys;
+  readonly input: InputManager;
+  readonly rng = new Rng(makeSeed());
+  readonly combat: Combat;
+  readonly loot: LootManager;
+  readonly quests: QuestSystem;
+  readonly ui: UI;
+
+  state: GameState = 'boot';
+  char: CharacterData | null = null;
+  player: Player | null = null;
+  zone!: GenZone;
+  zoneView: ZoneView | null = null;
+  enemies: Enemy[] = [];
+  npcs: NpcRuntime[] = [];
+  portalVisuals: PortalRuntime[] = [];
+  activeBoss: Enemy | null = null;
+  rift: RiftState | null = null;
+
+  panel: PanelName | null = null;
+  dialogueNpc: string | null = null;
+  vendorNpc: string | null = null;
+  vendorStocks: Record<string, Item[]> = {};
+  time = 0;
+
+  private subPanelReturn: PanelName | null = null;
+  private uidCounter = 1;
+  private saveTimer = 0;
+  private lastNoResToast = -10;
+  private clickAttackTarget: Enemy | null = null;
+  private lastHoldPoint: Vec2 | null = null;
+  private pendingInteract: PendingInteract | null = null;
+  private titleCenter: Vec2 = { x: 0, z: 0 };
+  private disposed = false;
+
+  constructor(canvas: HTMLCanvasElement, settings: SettingsStore) {
+    this.settings = settings;
+    this.render = new RenderScene(canvas, settings);
+    this.audio = new AudioSys(settings);
+    this.input = new InputManager(canvas, this.render, settings, document.getElementById('touch-layer')!);
+    this.combat = new Combat(this);
+    this.loot = new LootManager(this);
+    this.quests = new QuestSystem(this);
+    this.ui = new UI(this);
+
+    this.input.onAction = (a) => this.handleAction(a);
+
+    const unlock = () => this.audio.unlock();
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    window.addEventListener('beforeunload', () => {
+      if (this.char && this.state === 'playing') writeSave(this.char);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.char && this.state === 'playing') writeSave(this.char);
+    });
+
+    settings.onChange(() => this.onSettingsChanged());
+
+    this.loadTitleBackdrop();
+  }
+
+  get fx() {
+    return this.render.fx;
+  }
+
+  nextEntityId(): number {
+    return this.uidCounter++;
+  }
+
+  // ─────────────────────────── Заголовок / новая игра ───────────────────────────
+
+  loadTitleBackdrop(): void {
+    this.state = 'title';
+    this.panel = null;
+    this.subPanelReturn = null;
+    this.dialogueNpc = null;
+    this.vendorNpc = null;
+    this.rift = null;
+    this.activeBoss = null;
+    if (this.player) {
+      this.player.dispose();
+      this.player = null;
+    }
+    this.char = null;
+    const gen = generateHub();
+    this.loadZone(gen);
+    const portal = this.portalVisuals.find((p) => p.kind === 'rift');
+    const center = portal ? portal.pos : gen.playerSpawn;
+    this.titleCenter = { x: center.x, z: center.z };
+    this.render.setCameraMode('orbit', center.x, center.z);
+    this.render.snapCamera(center.x, center.z);
+    this.audio.setMood('menu');
+    this.ui.closePanel();
+    this.ui.hideHUD();
+    this.ui.showTitle();
+  }
+
+  backToTitle(): void {
+    if (this.char && this.state === 'playing') writeSave(this.char);
+    this.fx.clear();
+    this.loadTitleBackdrop();
+  }
+
+  wipeSave(): void {
+    clearSave();
+    if (this.state === 'playing') this.state = 'title';
+    this.fx.clear();
+    this.loadTitleBackdrop();
+  }
+
+  openClassSelect(): void {
+    if (this.state !== 'title') return;
+    this.closePanel();
+    this.state = 'classSelect';
+    this.ui.showClassSelect();
+    this.audio.play('ui');
+  }
+
+  continueGame(): boolean {
+    const data = loadSave();
+    if (!data) return false;
+    this.char = data.char;
+    this.char.inventory = this.char.inventory?.length === 60 ? this.char.inventory : padArray(this.char.inventory, 60);
+    this.char.stash = this.char.stash?.length === 24 ? this.char.stash : padArray(this.char.stash, 24);
+    this.char.quests = this.char.quests ?? { active: {}, completed: [] };
+    if (!this.char.quests.active) this.char.quests.active = {};
+    if (!this.char.quests.completed) this.char.quests.completed = [];
+    this.quests.ensureStarted();
+    this.beginSession();
+    return true;
+  }
+
+  startNewGame(classId: ClassId, difficulty: number, name: string): void {
+    const char = newCharacterData(classId, (name || '').trim().slice(0, 18) || 'Странник');
+    char.difficulty = clamp(Math.round(difficulty), 0, DIFFICULTIES.length - 1);
+    const rng = new Rng(makeSeed());
+    const starter = makeStarterGear(rng, classId);
+    char.equipment.weapon = starter[0];
+    if (starter[1]) char.inventory[0] = starter[1];
+    if (starter[2]) char.inventory[1] = starter[2];
+    char.gold = 50;
+    this.char = char;
+    this.quests.initNewGame();
+    this.beginSession();
+  }
+
+  private beginSession(): void {
+    const char = this.char;
+    if (!char) return;
+    if (this.player) {
+      this.player.dispose();
+      this.player = null;
+    }
+    this.player = new Player(this, char);
+    if (char.quests.active && Object.keys(char.quests.active).length === 0 && char.quests.completed.length === 0) {
+      this.quests.start('q_first_rift');
+    }
+    this.enterHub();
+    this.saveGame();
+  }
+
+  private enterHub(): void {
+    const char = this.char;
+    const p = this.player;
+    if (!char || !p) return;
+    const gen = generateHub();
+    this.loadZone(gen);
+    this.rift = null;
+    this.activeBoss = null;
+    p.dead = false;
+    p.facing = { x: 0, z: -1 };
+    p.spawnAt(gen.playerSpawn);
+    p.model.root.rotation.x = 0;
+    p.model.root.rotation.y = 0;
+    p.model.root.rotation.z = 0;
+    p.model.root.position.y = 0;
+    p.stats = computeStats(char);
+    p.hp = p.stats.life;
+    p.resource = p.stats.resourceMax;
+    p.buffs = [];
+    p.movePath = [];
+    p.moveTarget = null;
+    p.evadeCd = 0;
+    p.potionCd = 0;
+    p.cooldowns = {};
+    p.slowUntil = 0;
+    p.slowFactor = 1;
+    p.evadeInvulnUntil = 0;
+    this.render.setCameraMode('follow');
+    this.render.snapCamera(gen.playerSpawn.x, gen.playerSpawn.z);
+    this.refreshVendorStock();
+    this.audio.setMood('hub');
+    this.state = 'playing';
+    this.panel = null;
+    this.subPanelReturn = null;
+    this.dialogueNpc = null;
+    this.vendorNpc = null;
+    this.ui.closePanel();
+    this.ui.showHUD();
+    this.ui.banner(gen.name.toUpperCase(), gen.subtitle, 'zone');
+    this.ui.refreshQuests();
+    this.ui.refreshQuestLog();
+  }
+
+  private loadZone(gen: GenZone): void {
+    for (const e of this.enemies) e.cleanup();
+    this.enemies = [];
+    this.loot.clear();
+    this.combat.reset();
+    this.fx.clear();
+    for (const n of this.npcs) n.model.dispose();
+    this.npcs = [];
+    for (const pv of this.portalVisuals) pv.visual.dispose();
+    this.portalVisuals = [];
+    if (this.zoneView) {
+      this.zoneView.dispose();
+      this.zoneView = null;
+    }
+    this.clickAttackTarget = null;
+    this.pendingInteract = null;
+    this.activeBoss = null;
+
+    this.zone = gen;
+    this.zoneView = new ZoneView(this.render.scene, this.render.assets, gen);
+    const theme = THEMES[gen.theme];
+    this.render.applyTheme(theme);
+    this.fx.setAmbient(theme);
+
+    for (const g of gen.npcs) {
+      const def = NPC_MAP[g.npcId];
+      if (!def) continue;
+      const model = createCharacter(
+        this.render.scene,
+        this.render.assets,
+        { style: def.bodyStyle, palette: def.palette, weapon: 'none', scale: 1 },
+        `npc_${def.id}`,
+      );
+      model.setPosition(g.x, g.z);
+      this.npcs.push({ def, pos: { x: g.x, z: g.z }, model });
+    }
+    for (const sp of gen.portals) {
+      const color = sp.kind === 'rift' ? '#b56bff' : '#5cffb0';
+      const visual = createPortalVisual(this.render.scene, this.render.assets, sp.x, sp.z, color);
+      this.portalVisuals.push({ kind: sp.kind, pos: { x: sp.x, z: sp.z }, visual });
+    }
+  }
+
+  // ─────────────────────────── Вход в Разлом ───────────────────────────
+
+  enterRift(): void {
+    const char = this.char;
+    const p = this.player;
+    if (!char || !p || p.dead) return;
+    this.closePanel();
+    if (this.player) this.player.movePath = [];
+    const depth = Math.max(1, char.riftDepth);
+    const seed = makeSeed();
+    const gen = generateRift(depth, seed);
+    this.loadZone(gen);
+    p.pos = { ...gen.playerSpawn };
+    p.model.setPosition(p.pos.x, p.pos.z);
+    p.movePath = [];
+    p.moveTarget = null;
+    p.buffs = [];
+    p.facing = { x: 0, z: -1 };
+    p.dead = false;
+    p.model.root.rotation.x = 0;
+    p.model.root.position.y = 0;
+
+    let totalProgress = 0;
+    for (const sp of gen.spawns) {
+      const e = this.spawnEnemy(sp.defId, { x: sp.x, z: sp.z }, { depth, elite: sp.elite });
+      if (e) totalProgress += e.progress;
+    }
+    const quota = Math.max(6, Math.round(totalProgress * 0.62));
+    this.rift = {
+      depth,
+      difficulty: char.difficulty,
+      seed,
+      quota,
+      progress: 0,
+      guardianSpawned: false,
+      guardianKilled: false,
+      guardianUid: null,
+      timer: 0,
+    };
+    this.activeBoss = null;
+    this.render.setCameraMode('follow');
+    this.render.snapCamera(gen.playerSpawn.x, gen.playerSpawn.z);
+    this.audio.setMood('rift');
+    this.state = 'playing';
+    this.ui.showHUD();
+    this.ui.banner(gen.name.toUpperCase(), `Глубина ${depth} · ${getDifficulty(char.difficulty).name}`, 'zone');
+    this.ui.refreshQuests();
+    this.saveSoon();
+  }
+
+  exitRift(): void {
+    if (!this.rift) return;
+    const char = this.char;
+    if (char) {
+      // Забираем оставшиеся предметы, если есть место в инвентаре.
+      for (const d of [...this.loot.drops]) {
+        if (d.kind === 'item' && char.inventory.includes(null)) this.loot.pickup(d);
+      }
+    }
+    this.enterHub();
+    this.audio.play('portal');
+    this.toast('Вы вернулись в Ковчег', 'info');
+    this.saveGame();
+  }
+
+  respawn(): void {
+    const p = this.player;
+    if (!p) return;
+    this.panel = null;
+    this.enterHub();
+    this.audio.play('heal');
+    this.ui.banner('ВОЗРОЖДЕНИЕ', 'Ковчег принял вас в свои объятия', 'zone');
+  }
+
+  private spawnGuardian(): void {
+    const rift = this.rift;
+    const p = this.player;
+    if (!rift || !p || this.zone.hub) return;
+    const info = bossForDepth(rift.depth);
+    const nav = this.zone.nav;
+    let pos: Vec2 | null = null;
+    for (let tries = 0; tries < 50 && !pos; tries++) {
+      const a = this.rng.range(0, Math.PI * 2);
+      const cand = { x: p.pos.x + Math.cos(a) * this.rng.range(6.5, 10.5), z: p.pos.z + Math.sin(a) * this.rng.range(6.5, 10.5) };
+      const w = nav.nearestWalkableWorld(cand.x, cand.z, 4);
+      if (w && dist(w, p.pos) > 4.5 && dist(w, p.pos) < 15) pos = w;
+    }
+    if (!pos) pos = nav.nearestWalkableWorld(p.pos.x + 7, p.pos.z, 9) ?? { ...p.pos };
+    const boss = this.spawnEnemy(info.defId, pos, { depth: rift.depth, bossInfo: info, guardian: true });
+    if (!boss) return;
+    boss.aggro = true;
+    this.activeBoss = boss;
+    rift.guardianSpawned = true;
+    rift.guardianUid = boss.uid;
+    this.fx.portalBurst(pos, boss.def.palette.accent);
+    this.audio.play('roar');
+    this.audio.setMood('boss');
+    this.render.addShake(10);
+    this.ui.banner(boss.name.toUpperCase(), boss.title || 'Хранитель Разлома', 'boss');
+  }
+
+  private onGuardianKilled(enemy: Enemy): void {
+    const rift = this.rift;
+    const char = this.char;
+    if (!rift || !char) return;
+    rift.guardianKilled = true;
+    rift.progress = rift.quota;
+    const diff = getDifficulty(rift.difficulty);
+    const bonusXp = Math.round((60 + 40 * rift.depth) * diff.xpMult);
+    const bonusGold = Math.round((40 + 30 * rift.depth) * diff.goldMult);
+    char.gold += bonusGold;
+    char.riftsClosed += 1;
+    char.riftDepth = Math.max(char.riftDepth, rift.depth + 1);
+    char.bestRiftDepth = Math.max(char.bestRiftDepth, rift.depth);
+    this.addXp(bonusXp);
+
+    const nav = this.zone.nav;
+    const exitPos = nav.nearestWalkableWorld(enemy.pos.x + 2.4, enemy.pos.z + 2.0, 7) ?? { ...enemy.pos };
+    const visual = createPortalVisual(this.render.scene, this.render.assets, exitPos.x, exitPos.z, '#5cffb0');
+    this.portalVisuals.push({ kind: 'exit', pos: exitPos, visual });
+    this.fx.portalBurst(exitPos, '#5cffb0');
+    this.audio.play('portal');
+    this.audio.setMood('hub');
+    this.activeBoss = null;
+    this.ui.banner('РАЗЛОМ ЗАКРЫТ', `${enemy.name} повержен · глубина ${rift.depth}`, 'quest');
+    this.toast(`Награда за Разлом: +${bonusXp} опыта, +${bonusGold} золота`, 'good');
+    this.quests.onRiftCleared(rift.depth);
+    this.saveSoon();
+  }
+
+  // ─────────────────────────── Враг / урон / прогресс ───────────────────────────
+
+  spawnEnemy(defId: string, pos: Vec2, opts: EnemySpawnOpts = {}): Enemy | null {
+    if (!ENEMIES[defId]) return null;
+    const e = new Enemy(this, defId, pos, opts);
+    this.enemies.push(e);
+    return e;
+  }
+
+  alertNearby(pos: Vec2, radius: number, source?: Enemy): void {
+    for (const e of this.enemies) {
+      if (e === source || e.dead || e.aggro) continue;
+      if (dist(e.pos, pos) <= radius) e.aggro = true;
+    }
+  }
+
+  onEnemyKilled(enemy: Enemy): void {
+    const char = this.char;
+    if (!char) return;
+    char.kills++;
+    this.quests.onEnemyKilled(enemy);
+    this.addXp(enemy.xp);
+    this.loot.onEnemyKilled(enemy);
+    if (this.rift && !this.rift.guardianSpawned && enemy.progress > 0) {
+      this.rift.progress = Math.min(this.rift.quota, this.rift.progress + enemy.progress);
+      if (this.rift.progress >= this.rift.quota) this.spawnGuardian();
+    }
+    if (enemy === this.activeBoss) this.activeBoss = null;
+    if (enemy.isGuardian && this.rift && !this.rift.guardianKilled) {
+      this.onGuardianKilled(enemy);
+    }
+    this.saveSoon();
+  }
+
+  onPlayerDeath(): void {
+    const char = this.char;
+    const p = this.player;
+    if (!char || !p) return;
+    char.deaths++;
+    this.audio.play('death');
+    this.fx.deathBurst(p.pos, '#ff4455');
+    this.render.addShake(9);
+    this.clickAttackTarget = null;
+    this.panel = 'death';
+    this.ui.openPanel('death');
+    this.saveSoon();
+  }
+
+  addXp(amount: number): void {
+    const char = this.char;
+    if (!char || amount <= 0) return;
+    char.xp += amount;
+    let leveled = false;
+    while (char.level < MAX_LEVEL && char.xp >= xpToNext(char.level)) {
+      char.xp -= xpToNext(char.level);
+      char.level++;
+      leveled = true;
+    }
+    if (char.level >= MAX_LEVEL) char.xp = 0;
+    if (leveled) {
+      const p = this.player;
+      if (p) {
+        p.recomputeStats();
+        p.hp = p.stats.life;
+        p.resource = p.stats.resourceMax;
+      }
+      this.audio.play('levelup');
+      this.ui.banner('НОВЫЙ УРОВЕНЬ', `${char.level}`, 'level');
+      const unlocked = skillsForClass(char.classId).filter((s) => s.unlockLevel === char.level);
+      if (unlocked.length) this.toast(`Открыт навык: ${unlocked.map((s) => s.name).join(', ')}`, 'good');
+      this.refreshVendorStock();
+      this.ui.refreshPanels();
+      this.saveSoon();
+    }
+  }
+
+  notifyNoResource(): void {
+    if (this.time - this.lastNoResToast < 1.4) return;
+    this.lastNoResToast = this.time;
+    this.toast('Недостаточно ресурса', 'warn');
+    this.audio.play('deny');
+  }
+
+  refreshVendorStock(): void {
+    const char = this.char;
+    if (!char || !this.player) return;
+    const level = char.level;
+    const diff = getDifficulty(char.difficulty);
+    const ilvl = level + diff.ilvlBonus;
+    const gearSlots: Item['slot'][] = ['weapon', 'head', 'chest', 'gloves', 'boots'];
+    const grom: Item[] = [];
+    for (let i = 0; i < 8; i++) {
+      const slot = gearSlots[i % gearSlots.length];
+      grom.push(
+        rollItem(this.rng, {
+          ilvl: ilvl + (i < 2 ? 1 : 0),
+          classId: char.classId,
+          slotKind: slot,
+          rarity: i < 2 ? 'rare' : undefined,
+          minRarity: i < 2 ? 'rare' : 'magic',
+          magicFind: 20,
+        }),
+      );
+    }
+    const leila: Item[] = [];
+    for (let i = 0; i < 6; i++) {
+      leila.push(
+        rollItem(this.rng, {
+          ilvl: ilvl + (i < 1 ? 1 : 0),
+          classId: char.classId,
+          slotKind: i % 2 === 0 ? 'ring' : 'amulet',
+          rarity: i === 0 ? 'rare' : undefined,
+          minRarity: i === 0 ? 'rare' : 'magic',
+          magicFind: 30,
+        }),
+      );
+    }
+    this.vendorStocks = { grom, leila };
+  }
+
+  // ─────────────────────────── Ввод и действия ───────────────────────────
+
+  private handleAction(a: InputAction): void {
+    this.audio.unlock();
+    if (this.state === 'title' || this.state === 'classSelect') {
+      if (a === 'pause') {
+        if (this.panel) this.closePanel();
+        else if (this.state === 'classSelect') this.backToTitle();
+      }
+      return;
+    }
+    if (this.state !== 'playing') return;
+    const p = this.player;
+    if (!p) return;
+    if (this.panel === 'death') return;
+    if (a === 'pause') {
+      if (this.panel) this.closePanel();
+      else this.openPanel('pause');
+      return;
+    }
+    if (this.panel) {
+      const map: Partial<Record<InputAction, PanelName>> = {
+        inventory: 'inventory',
+        character: 'character',
+        skills: 'skills',
+        quests: 'quests',
+        map: 'map',
+      };
+      const target = map[a];
+      const switchable: PanelName[] = ['pause', 'inventory', 'character', 'skills', 'quests', 'map'];
+      if (target && switchable.includes(this.panel)) {
+        if (this.panel === target) this.closePanel();
+        else this.openPanel(target);
+      }
+      return;
+    }
+    if (p.dead) return;
+    switch (a) {
+      case 'inventory':
+        this.openPanel('inventory');
+        break;
+      case 'character':
+        this.openPanel('character');
+        break;
+      case 'skills':
+        this.openPanel('skills');
+        break;
+      case 'quests':
+        this.openPanel('quests');
+        break;
+      case 'map':
+        this.openPanel('map');
+        break;
+      case 'interact':
+        this.interactNearest();
+        break;
+      case 'potion':
+        p.usePotion();
+        break;
+      case 'evade':
+        this.doEvade();
+        break;
+      case 'slot0':
+        this.castSlot(0);
+        break;
+      case 'slot1':
+        this.castSlot(1);
+        break;
+      case 'slot2':
+        this.castSlot(2);
+        break;
+      case 'slot3':
+        this.castSlot(3);
+        break;
+      case 'slot4':
+        this.castSlot(4);
+        break;
+      case 'slot5':
+        this.castSlot(5);
+        break;
+    }
+  }
+
+  private castSlot(slot: number, auto = false): void {
+    const p = this.player;
+    if (!p || p.dead || this.panel !== null || this.state !== 'playing') return;
+    const input = this.input;
+    let aim: Vec2 | null = null;
+    if (!auto) {
+      if (input.device === 'kb' && input.pointerWorld) {
+        aim = input.pointerWorld;
+      } else if (input.device === 'gamepad' && input.stickAim) {
+        aim = { x: p.pos.x + input.stickAim.x * 10, z: p.pos.z + input.stickAim.z * 10 };
+      }
+    }
+    if (!aim) {
+      const e = this.combat.nearestEnemy(p.pos, 15);
+      if (e) {
+        aim = { x: e.pos.x, z: e.pos.z };
+      } else {
+        const d =
+          input.stickAim ??
+          (Math.hypot(input.moveX, input.moveZ) > 0.2 ? { x: input.moveX, z: input.moveZ } : p.facing);
+        aim = { x: p.pos.x + d.x * 8, z: p.pos.z + d.z * 8 };
+      }
+    }
+    p.tryCast(slot, aim);
+  }
+
+  castSlotFromUI(slot: number): void {
+    this.castSlot(slot, true);
+  }
+
+  usePotionFromUI(): void {
+    if (this.panel === null && this.player && !this.player.dead) this.player.usePotion();
+  }
+
+  doEvade(): void {
+    const p = this.player;
+    if (!p || p.dead || this.panel !== null) return;
+    const input = this.input;
+    let dir: Vec2 = p.facing;
+    if (Math.hypot(input.moveX, input.moveZ) > 0.15) dir = { x: input.moveX, z: input.moveZ };
+    else if (input.device === 'kb' && input.pointerWorld) {
+      const dx = input.pointerWorld.x - p.pos.x;
+      const dz = input.pointerWorld.z - p.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.5) dir = { x: dx / d, z: dz / d };
+    }
+    p.evade(dir);
+  }
+
+  evadeFromUI(): void {
+    this.doEvade();
+  }
+
+  interactFromUI(): void {
+    if (this.panel === null && this.state === 'playing') this.interactNearest();
+  }
+
+  private handleInput(): void {
+    const p = this.player;
+    if (!p || p.dead || this.panel !== null || this.state !== 'playing') return;
+    const input = this.input;
+    const press = input.consumeLmbPress();
+    if (press) {
+      const e = this.findEnemyAt(press);
+      if (e) {
+        this.clickAttackTarget = e;
+        this.pendingInteract = null;
+        p.movePath = [];
+        p.moveTarget = null;
+        p.tryCast(0, { x: e.pos.x, z: e.pos.z });
+      } else {
+        let acted = false;
+        for (const n of this.npcs) {
+          if (dist(press, n.pos) <= 2.0) {
+            this.onLabelClickNpc(n.def.id);
+            acted = true;
+            break;
+          }
+        }
+        if (!acted) {
+          for (const pv of this.portalVisuals) {
+            if (dist(press, pv.pos) <= 2.6) {
+              this.onLabelClickPortal(pv.kind);
+              acted = true;
+              break;
+            }
+          }
+        }
+        if (!acted) {
+          const nearDrop = this.loot.drops.find((d) => d.kind === 'item' && dist(press, d.pos) <= 1.8);
+          if (nearDrop) {
+            this.onLabelClickDrop(nearDrop.id);
+            acted = true;
+          }
+        }
+        if (!acted) {
+          this.clickAttackTarget = null;
+          this.pendingInteract = null;
+          this.setMoveTarget(press);
+          this.lastHoldPoint = { ...press };
+        }
+      }
+    }
+    const rpress = input.consumeRmbPress();
+    if (rpress) {
+      this.clickAttackTarget = null;
+      p.tryCast(1, rpress);
+    }
+    if (input.lmbDown) {
+      const t = this.clickAttackTarget;
+      if (t) {
+        if (t.dead || dist(t.pos, p.pos) > 17) {
+          this.clickAttackTarget = null;
+        } else {
+          p.tryCast(0, { x: t.pos.x, z: t.pos.z }, true);
+        }
+      } else if (input.device === 'kb' && input.pointerWorld && this.lastHoldPoint) {
+        if (dist(input.pointerWorld, this.lastHoldPoint) > 1.5) {
+          this.setMoveTarget(input.pointerWorld);
+          this.lastHoldPoint = { ...input.pointerWorld };
+        }
+      }
+    }
+    for (let slot = 1; slot < 6; slot++) {
+      if (input.isSlotHeld(slot)) this.castSlot(slot);
+    }
+    if (input.isSlotHeld(0)) this.castSlot(0);
+  }
+
+  private findEnemyAt(point: Vec2): Enemy | null {
+    let best: Enemy | null = null;
+    let bestD = Infinity;
+    const tol = this.input.device === 'touch' ? 2.3 : 1.95;
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const d = dist(e.pos, point);
+      if (d <= e.radius + tol && d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  private setMoveTarget(point: Vec2): void {
+    const p = this.player;
+    if (!p) return;
+    const nav = this.zone.nav;
+    const dest = nav.nearestWalkableWorld(point.x, point.z, 6);
+    if (!dest) return;
+    const path = nav.findPath(p.pos, dest);
+    if (path.length > 0) {
+      p.movePath = path;
+      p.moveTarget = dest;
+    } else {
+      p.movePath = [];
+      p.moveTarget = null;
+    }
+  }
+
+  private interactNearest(): void {
+    const p = this.player;
+    if (!p || p.dead) return;
+    if (this.loot.pickupNearest(p.pos, 3.0)) return;
+    let bestNpc: NpcRuntime | null = null;
+    let bestD = 3.3;
+    for (const n of this.npcs) {
+      const d = dist(p.pos, n.pos);
+      if (d <= bestD) {
+        bestD = d;
+        bestNpc = n;
+      }
+    }
+    if (bestNpc) {
+      this.interactNpc(bestNpc.def.id);
+      return;
+    }
+    for (const pv of this.portalVisuals) {
+      if (dist(p.pos, pv.pos) <= 3.5) {
+        this.triggerPortal(pv.kind);
+        return;
+      }
+    }
+  }
+
+  triggerPortal(kind: 'rift' | 'exit'): void {
+    if (this.panel !== null) return;
+    if (kind === 'rift') this.openPanel('portal');
+    else this.exitRift();
+  }
+
+  interactNpc(npcId: string): void {
+    const p = this.player;
+    const npc = this.npcs.find((n) => n.def.id === npcId);
+    if (!p || !npc) return;
+    if (dist(p.pos, npc.pos) > 3.5) {
+      this.setMoveTarget(npc.pos);
+      this.pendingInteract = { kind: 'npc', id: npcId };
+      return;
+    }
+    p.movePath = [];
+    p.moveTarget = null;
+    this.dialogueNpc = npcId;
+    this.quests.onTalk(npcId);
+    this.openPanel('dialogue');
+    this.audio.play('ui');
+  }
+
+  onLabelClickNpc(npcId: string): void {
+    if (this.panel !== null || this.state !== 'playing') return;
+    const p = this.player;
+    const npc = this.npcs.find((n) => n.def.id === npcId);
+    if (!p || !npc) return;
+    if (dist(p.pos, npc.pos) <= 3.5) {
+      this.interactNpc(npcId);
+    } else {
+      this.clickAttackTarget = null;
+      this.setMoveTarget(npc.pos);
+      this.pendingInteract = { kind: 'npc', id: npcId };
+    }
+  }
+
+  onLabelClickPortal(kind: 'rift' | 'exit'): void {
+    if (this.panel !== null || this.state !== 'playing') return;
+    const p = this.player;
+    const portal = this.portalVisuals.find((pv) => pv.kind === kind);
+    if (!p || !portal) return;
+    if (dist(p.pos, portal.pos) <= 3.5) {
+      this.triggerPortal(kind);
+    } else {
+      this.clickAttackTarget = null;
+      this.setMoveTarget(portal.pos);
+      this.pendingInteract = { kind: 'portal', id: kind };
+    }
+  }
+
+  onLabelClickDrop(dropId: number): void {
+    if (this.panel !== null || this.state !== 'playing') return;
+    const p = this.player;
+    if (!p) return;
+    const drop = this.loot.drops.find((d) => d.id === dropId);
+    if (!drop) return;
+    if (dist(p.pos, drop.pos) <= 2.6) {
+      this.loot.pickup(drop);
+    } else {
+      this.clickAttackTarget = null;
+      this.setMoveTarget(drop.pos);
+      this.pendingInteract = { kind: 'drop', id: dropId };
+    }
+  }
+
+  // ─────────────────────────── Панели ───────────────────────────
+
+  openPanel(name: PanelName): void {
+    if (this.state === 'title' || this.state === 'classSelect') {
+      if (name === 'settings' || name === 'controls') {
+        this.panel = name;
+        this.ui.openPanel(name);
+        this.audio.play('ui');
+      }
+      return;
+    }
+    if (this.state !== 'playing') return;
+    if (name === 'death') {
+      this.panel = 'death';
+      this.ui.openPanel('death');
+      return;
+    }
+    if (this.player?.dead) return;
+    if (name === 'dialogue' && !this.dialogueNpc) return;
+    if (name === 'vendor' && !this.vendorNpc) return;
+    if ((name === 'settings' || name === 'controls') && this.panel === 'pause') this.subPanelReturn = 'pause';
+    else if (name !== 'settings' && name !== 'controls') this.subPanelReturn = null;
+    this.input.lmbDown = false;
+    this.input.rmbDown = false;
+    this.input.consumeLmbPress();
+    this.input.consumeRmbPress();
+    this.panel = name;
+    this.ui.openPanel(name);
+    this.audio.play('ui');
+  }
+
+  closePanel(): void {
+    const cur = this.panel;
+    if (!cur || cur === 'death') return;
+    if (cur === 'dialogue') this.dialogueNpc = null;
+    if (cur === 'vendor') this.vendorNpc = null;
+    if ((cur === 'settings' || cur === 'controls') && this.subPanelReturn) {
+      this.panel = this.subPanelReturn;
+      this.subPanelReturn = null;
+      this.ui.openPanel(this.panel);
+      this.audio.play('ui');
+      return;
+    }
+    this.panel = null;
+    this.ui.closePanel();
+    this.audio.play('ui');
+    if (this.state === 'playing') {
+      this.ui.refreshQuests();
+      this.saveSoon();
+    }
+  }
+
+  dialogueAction(action: 'trade' | 'heal' | 'stash' | 'close'): void {
+    const npcId = this.dialogueNpc;
+    if (!npcId) return;
+    if (action === 'close') {
+      this.closePanel();
+      return;
+    }
+    if (action === 'trade') {
+      this.vendorNpc = npcId;
+      this.dialogueNpc = null;
+      this.panel = null;
+      this.openPanel('vendor');
+      return;
+    }
+    if (action === 'heal') {
+      this.healAtNpc(npcId);
+      this.ui.refreshPanel();
+      return;
+    }
+    if (action === 'stash') {
+      this.dialogueNpc = null;
+      this.panel = null;
+      this.openPanel('stash');
+    }
+  }
+
+  healAtNpc(npcId: string): void {
+    const p = this.player;
+    if (!p) return;
+    if (p.hp >= p.stats.life - 0.5) {
+      this.toast('Вы уже полностью здоровы', 'info');
+      return;
+    }
+    p.hp = p.stats.life;
+    p.buffs = p.buffs.filter((b) => !b.id.startsWith('debuff'));
+    this.fx.heal(p.pos, '#7dffb0');
+    this.audio.play('heal');
+    this.toast(`Лекарь ${NPC_MAP[npcId]?.name ?? ''} восстановила здоровье`, 'good');
+  }
+
+  setDifficulty(d: number): void {
+    const char = this.char;
+    if (!char) return;
+    char.difficulty = clamp(Math.round(d), 0, DIFFICULTIES.length - 1);
+    this.audio.play('ui');
+    this.ui.refreshPanel();
+    this.saveSoon();
+  }
+
+  // ─────────────────────────── Инвентарь / экипировка / торговля ───────────────────────────
+
+  equipItem(invIndex: number, forcedSlot?: EquipSlot): boolean {
+    const char = this.char;
+    const p = this.player;
+    if (!char || !p) return false;
+    const item = char.inventory[invIndex];
+    if (!item) return false;
+    let slot: EquipSlot;
+    if (forcedSlot) {
+      if (!slotAccepts(forcedSlot, item)) return false;
+      slot = forcedSlot;
+    } else {
+      const slots = equipSlotsForKind(item.slot);
+      if (slots.length === 1) slot = slots[0];
+      else slot = !char.equipment.ring1 ? 'ring1' : !char.equipment.ring2 ? 'ring2' : 'ring1';
+    }
+    const old = char.equipment[slot] ?? null;
+    char.equipment[slot] = item;
+    char.inventory[invIndex] = old;
+    p.recomputeStats();
+    p.hp = clamp(p.hp, 1, p.stats.life);
+    p.resource = Math.min(p.resource, p.stats.resourceMax);
+    this.audio.play('equip');
+    this.onInventoryChanged();
+    return true;
+  }
+
+  unequipItem(slot: EquipSlot): boolean {
+    const char = this.char;
+    const p = this.player;
+    if (!char || !p) return false;
+    const item = char.equipment[slot];
+    if (!item) return false;
+    const idx = char.inventory.indexOf(null);
+    if (idx < 0) {
+      this.toast('Инвентарь полон', 'warn');
+      this.audio.play('deny');
+      return false;
+    }
+    char.inventory[idx] = item;
+    delete char.equipment[slot];
+    p.recomputeStats();
+    p.hp = clamp(p.hp, 1, p.stats.life);
+    this.audio.play('equip');
+    this.onInventoryChanged();
+    return true;
+  }
+
+  dropInventoryItem(invIndex: number): void {
+    const char = this.char;
+    const p = this.player;
+    if (!char || !p) return;
+    const item = char.inventory[invIndex];
+    if (!item) return;
+    char.inventory[invIndex] = null;
+    this.loot.dropItemFromInventory(item, p.pos);
+    this.audio.play('ui');
+    this.onInventoryChanged();
+  }
+
+  moveToStash(invIndex: number): boolean {
+    const char = this.char;
+    if (!char) return false;
+    const item = char.inventory[invIndex];
+    if (!item) return false;
+    const idx = char.stash.indexOf(null);
+    if (idx < 0) {
+      this.toast('Хранилище заполнено', 'warn');
+      this.audio.play('deny');
+      return false;
+    }
+    char.stash[idx] = item;
+    char.inventory[invIndex] = null;
+    this.audio.play('equip');
+    this.onInventoryChanged();
+    return true;
+  }
+
+  moveFromStash(stashIndex: number): boolean {
+    const char = this.char;
+    if (!char) return false;
+    const item = char.stash[stashIndex];
+    if (!item) return false;
+    const idx = char.inventory.indexOf(null);
+    if (idx < 0) {
+      this.toast('Инвентарь полон', 'warn');
+      this.audio.play('deny');
+      return false;
+    }
+    char.inventory[idx] = item;
+    char.stash[stashIndex] = null;
+    this.audio.play('equip');
+    this.onInventoryChanged();
+    return true;
+  }
+
+  buyItem(npcId: string, stockIndex: number): boolean {
+    const char = this.char;
+    if (!char) return false;
+    const stock = this.vendorStocks[npcId];
+    if (!stock) return false;
+    const item = stock[stockIndex];
+    if (!item) return false;
+    const price = buyPriceFor(item);
+    if (char.gold < price) {
+      this.toast('Недостаточно золота', 'warn');
+      this.audio.play('deny');
+      return false;
+    }
+    const idx = char.inventory.indexOf(null);
+    if (idx < 0) {
+      this.toast('Инвентарь полон', 'warn');
+      this.audio.play('deny');
+      return false;
+    }
+    char.gold -= price;
+    stock.splice(stockIndex, 1);
+    char.inventory[idx] = item;
+    this.audio.play('gold');
+    this.onInventoryChanged();
+    return true;
+  }
+
+  sellItem(invIndex: number, npcId: string): boolean {
+    const char = this.char;
+    if (!char) return false;
+    const stock = this.vendorStocks[npcId];
+    if (!stock) return false;
+    const item = char.inventory[invIndex];
+    if (!item) return false;
+    const price = sellPriceFor(item);
+    char.inventory[invIndex] = null;
+    char.gold += price;
+    this.audio.play('gold');
+    this.toast(`Продано: ${item.name} (+${price})`, 'info');
+    this.onInventoryChanged();
+    return true;
+  }
+
+  onInventoryChanged(): void {
+    this.saveSoon();
+    this.ui.refreshPanels();
+  }
+
+  onGoldOrInventoryChanged(): void {
+    this.saveSoon();
+    this.ui.refreshPanels();
+  }
+
+  saveSoon(): void {
+    if (this.saveTimer <= 0) this.saveTimer = 0.7;
+  }
+
+  saveGame(): void {
+    if (this.char && this.state === 'playing') writeSave(this.char);
+  }
+
+  private onSettingsChanged(): void {
+    this.ui.onSettingsChanged();
+  }
+
+  // ─────────────────────────── HUD-данные ───────────────────────────
+
+  showNumber(pos: Vec2, y: number, text: string, kind: NumberKind): void {
+    const s = this.render.worldToScreen(pos.x, y, pos.z);
+    if (!s.visible) return;
+    this.ui.spawnDamageNumber(s.x, s.y, text, kind);
+  }
+
+  toast(text: string, kind: 'info' | 'good' | 'warn' | 'quest' = 'info'): void {
+    this.ui.toast(text, kind);
+  }
+
+  banner(title: string, subtitle: string, kind: 'zone' | 'boss' | 'quest' | 'level' = 'zone'): void {
+    this.ui.banner(title, subtitle, kind);
+  }
+
+  collectLabels(): LabelEntry[] {
+    const out: LabelEntry[] = [];
+    if (this.state !== 'playing' || !this.player) return out;
+    const p = this.player;
+    const questViews = this.quests.views();
+
+    for (const n of this.npcs) {
+      let badge: string | undefined;
+      for (const v of questViews) {
+        for (let i = 0; i < v.def.objectives.length; i++) {
+          const o = v.def.objectives[i];
+          if (!v.done[i] && o.kind === 'talk' && o.match === n.def.id) badge = '!';
+        }
+      }
+      out.push({
+        id: `npc_${n.def.id}`,
+        x: n.pos.x,
+        z: n.pos.z,
+        y: 2.55,
+        text: n.def.name,
+        cls: `label-npc${n.def.role === 'quest' ? ' npc-quest' : ''}`,
+        badge,
+        onClick: () => this.onLabelClickNpc(n.def.id),
+      });
+    }
+
+    for (const pv of this.portalVisuals) {
+      out.push({
+        id: `portal_${pv.kind}`,
+        x: pv.pos.x,
+        z: pv.pos.z,
+        y: 4.4,
+        text: pv.kind === 'rift' ? 'Портал Разлома' : 'Выход в Ковчег',
+        cls: `label-portal${pv.kind === 'exit' ? ' portal-exit' : ''}`,
+        onClick: () => this.onLabelClickPortal(pv.kind),
+      });
+    }
+
+    for (const d of this.loot.drops) {
+      if (d.kind === 'item' && d.item) {
+        out.push({
+          id: `drop_${d.id}`,
+          x: d.pos.x,
+          z: d.pos.z,
+          y: 1.4,
+          text: d.item.name,
+          cls: `label-loot rarity-${d.item.rarity}`,
+          onClick: () => this.onLabelClickDrop(d.id),
+        });
+      }
+    }
+
+    for (const e of this.enemies) {
+      if (e.dead || !e.elite || e.isBoss) continue;
+      if (dist(e.pos, p.pos) > 26) continue;
+      out.push({
+        id: `enemy_${e.uid}`,
+        x: e.pos.x,
+        z: e.pos.z,
+        y: 2.2 * e.scale + 0.5,
+        text: e.name,
+        cls: 'label-elite',
+        bar: { frac: clamp(e.hp / e.maxHp, 0, 1), color: e.affixes[0]?.color ?? '#ffd24a' },
+      });
+    }
+    return out;
+  }
+
+  // ─────────────────────────── Игровой цикл ───────────────────────────
+
+  frame(dt: number): void {
+    if (this.disposed) return;
+    this.input.update();
+    const active = this.state === 'playing' && this.panel === null;
+    const p = this.player;
+
+    if (active && p) {
+      this.handleInput();
+      if (p && !p.dead) this.updateWorld(dt);
+    } else if (this.state === 'playing' && this.panel !== null) {
+      // Пауза: только визуальная полировка.
+      this.tickVisuals(dt);
+    } else if (this.state !== 'playing') {
+      this.tickVisuals(dt);
+    }
+
+    // Камера.
+    if (this.state === 'playing' && p) {
+      this.render.updateCamera(dt, p.pos.x, p.pos.z, 0, 0);
+    } else {
+      this.render.updateCamera(dt, 0, 0);
+    }
+
+    if (this.state === 'playing' && p) {
+      this.ui.updateHUD(dt, active);
+      this.fx.setAmbientCenter(p.pos);
+    } else {
+      this.fx.setAmbientCenter(this.titleCenter);
+    }
+  }
+
+  private tickVisuals(dt: number): void {
+    if (this.zoneView) this.zoneView.update(dt);
+    for (const pv of this.portalVisuals) pv.visual.update(dt);
+    for (const n of this.npcs) n.model.update(dt);
+  }
+
+  private updateWorld(dt: number): void {
+    const p = this.player;
+    const char = this.char;
+    if (!p || !char) return;
+
+    this.tickVisuals(dt);
+    char.playTime += dt;
+    if (this.rift) this.rift.timer += dt;
+
+    p.update(dt);
+    this.combat.update(dt);
+    this.fx.update(dt);
+
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      e.update(dt);
+      if (e.removeMe) {
+        if (e === this.clickAttackTarget) this.clickAttackTarget = null;
+        if (e === this.activeBoss) this.activeBoss = null;
+        e.cleanup();
+        this.enemies.splice(i, 1);
+      }
+    }
+    this.loot.update(dt);
+
+    if (this.pendingInteract) {
+      const pi = this.pendingInteract;
+      if (pi.kind === 'npc') {
+        const npc = this.npcs.find((n) => n.def.id === pi.id);
+        if (!npc) this.pendingInteract = null;
+        else if (dist(p.pos, npc.pos) <= 3.4) {
+          this.pendingInteract = null;
+          p.movePath = [];
+          p.moveTarget = null;
+          this.interactNpc(npc.def.id);
+        }
+      } else if (pi.kind === 'portal') {
+        const portal = this.portalVisuals.find((pv) => pv.kind === pi.id);
+        if (!portal) this.pendingInteract = null;
+        else if (dist(p.pos, portal.pos) <= 3.4) {
+          this.pendingInteract = null;
+          p.movePath = [];
+          p.moveTarget = null;
+          this.triggerPortal(portal.kind);
+        }
+      } else if (pi.kind === 'drop') {
+        const drop = this.loot.drops.find((d) => d.id === pi.id);
+        if (!drop) this.pendingInteract = null;
+        else if (dist(p.pos, drop.pos) <= 2.2) {
+          this.pendingInteract = null;
+          this.loot.pickup(drop);
+        }
+      }
+    }
+
+    if (this.saveTimer > 0) {
+      this.saveTimer -= dt;
+      if (this.saveTimer <= 0) this.saveGame();
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.player?.dispose();
+    for (const e of this.enemies) e.cleanup();
+    this.loot.dispose();
+    this.combat.reset();
+    this.zoneView?.dispose();
+    for (const n of this.npcs) n.model.dispose();
+    for (const pv of this.portalVisuals) pv.visual.dispose();
+    this.input.dispose();
+    this.ui.dispose();
+    this.render.dispose();
+  }
+}
+
+function padArray<T>(arr: (T | null)[] | undefined, size: number): (T | null)[] {
+  const out: (T | null)[] = new Array(size).fill(null);
+  if (arr) for (let i = 0; i < Math.min(size, arr.length); i++) out[i] = arr[i] ?? null;
+  return out;
+}
