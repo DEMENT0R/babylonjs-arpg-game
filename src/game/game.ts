@@ -159,9 +159,10 @@ export class Game {
     this.loadZone(gen);
     const portal = this.portalVisuals.find((p) => p.kind === 'rift');
     const center = portal ? portal.pos : gen.playerSpawn;
-    this.titleCenter = { x: center.x, z: center.z };
-    this.render.setCameraMode('orbit', center.x, center.z);
-    this.render.snapCamera(center.x, center.z);
+    // Смещаем точку обзора влево и чуть вглубь, чтобы портал стоял справа от логотипа.
+    this.titleCenter = { x: center.x - 5.2, z: center.z + 0.6 };
+    this.render.setCameraMode('orbit', this.titleCenter.x, this.titleCenter.z);
+    this.render.snapCamera(this.titleCenter.x, this.titleCenter.z);
     this.audio.setMood('menu');
     this.ui.closePanel();
     this.ui.hideHUD();
@@ -295,6 +296,7 @@ export class Game {
 
     this.zone = gen;
     this.zoneView = new ZoneView(this.render.scene, this.render.assets, gen);
+    this.render.registerShadowCaster(this.zoneView.root);
     const theme = THEMES[gen.theme];
     this.render.applyTheme(theme);
     this.fx.setAmbient(theme);
@@ -305,15 +307,17 @@ export class Game {
       const model = createCharacter(
         this.render.scene,
         this.render.assets,
-        { style: def.bodyStyle, palette: def.palette, weapon: 'none', scale: 1 },
+        { style: def.bodyStyle, palette: def.palette, weapon: 'none', scale: 1, softBlob: true },
         `npc_${def.id}`,
       );
       model.setPosition(g.x, g.z);
+      this.render.registerShadowCaster(model.root);
       this.npcs.push({ def, pos: { x: g.x, z: g.z }, model });
     }
     for (const sp of gen.portals) {
       const color = sp.kind === 'rift' ? '#b56bff' : '#5cffb0';
       const visual = createPortalVisual(this.render.scene, this.render.assets, sp.x, sp.z, color);
+      this.render.registerShadowCaster(visual.root);
       this.portalVisuals.push({ kind: sp.kind, pos: { x: sp.x, z: sp.z }, visual });
     }
   }
@@ -437,6 +441,7 @@ export class Game {
     const nav = this.zone.nav;
     const exitPos = nav.nearestWalkableWorld(enemy.pos.x + 2.4, enemy.pos.z + 2.0, 7) ?? { ...enemy.pos };
     const visual = createPortalVisual(this.render.scene, this.render.assets, exitPos.x, exitPos.z, '#5cffb0');
+    this.render.registerShadowCaster(visual.root);
     this.portalVisuals.push({ kind: 'exit', pos: exitPos, visual });
     this.fx.portalBurst(exitPos, '#5cffb0');
     this.audio.play('portal');
@@ -1212,7 +1217,7 @@ export class Game {
         id: `portal_${pv.kind}`,
         x: pv.pos.x,
         z: pv.pos.z,
-        y: 4.4,
+        y: 3.55,
         text: pv.kind === 'rift' ? 'Портал Разлома' : 'Выход в Ковчег',
         cls: `label-portal${pv.kind === 'exit' ? ' portal-exit' : ''}`,
         onClick: () => this.onLabelClickPortal(pv.kind),

@@ -1,7 +1,9 @@
 import {
+  AbstractMesh,
   ArcRotateCamera,
   Color3,
   Color4,
+  Constants,
   DefaultRenderingPipeline,
   DirectionalLight,
   Engine,
@@ -9,7 +11,11 @@ import {
   HemisphericLight,
   ImageProcessingConfiguration,
   Matrix,
+  Mesh,
   Scene,
+  ShadowGenerator,
+  StandardMaterial,
+  TransformNode,
   Vector3,
 } from '@babylonjs/core';
 import type { SettingsStore, Quality } from '../core/settings';
@@ -36,6 +42,7 @@ export class RenderScene {
   private dir: DirectionalLight;
   private glowLayer: GlowLayer | null = null;
   private pipeline: DefaultRenderingPipeline | null = null;
+  private shadowGen: ShadowGenerator | null = null;
   private lastQuality: Quality | null = null;
 
   private mode: CameraMode = 'follow';
@@ -80,14 +87,16 @@ export class RenderScene {
     this.camera = new ArcRotateCamera('isocam', -Math.PI / 2, FOLLOW_BETA, BASE_ZOOM, new Vector3(0, 0, 0), this.scene);
     this.camera.fov = 0.72;
     this.camera.minZ = 0.5;
-    this.camera.maxZ = 200;
+    this.camera.maxZ = 420;
     this.camera.lowerBetaLimit = FOLLOW_BETA;
     this.camera.upperBetaLimit = FOLLOW_BETA;
 
     this.hemi = new HemisphericLight('hemi', new Vector3(0.15, 1, 0.2), this.scene);
     this.hemi.intensity = 0.72;
     this.dir = new DirectionalLight('sun', new Vector3(-0.4, -1, 0.3), this.scene);
-    this.dir.intensity = 1.1;
+    this.dir.intensity = 1.25;
+    this.dir.shadowMinZ = 1;
+    this.dir.shadowMaxZ = 90;
 
     this.assets = new SharedAssets(this.scene);
     this.fx = new Fx(this.scene, this.assets);
@@ -130,6 +139,10 @@ export class RenderScene {
     if (q === 'low') {
       this.engine.setHardwareScalingLevel(1.35);
       this.disposePipeline();
+      if (this.shadowGen) {
+        this.shadowGen.dispose();
+        this.shadowGen = null;
+      }
       if (this.glowLayer) {
         this.glowLayer.dispose();
         this.glowLayer = null;
@@ -143,10 +156,61 @@ export class RenderScene {
           mainTextureFixedSize: q === 'high' ? 512 : 256,
         });
       }
-      this.glowLayer.intensity = q === 'high' ? 0.5 : 0.42;
+      this.glowLayer.intensity = q === 'high' ? 0.42 : 0.38;
+      this.applyShadows(q);
       this.buildPipeline(q);
     }
     this.engine.resize();
+  }
+
+  private applyShadows(q: Quality): void {
+    if (this.shadowGen) {
+      this.shadowGen.dispose();
+      this.shadowGen = null;
+    }
+    if (q === 'low') return;
+    try {
+      const size = q === 'high' ? 2048 : 1024;
+      const sg = new ShadowGenerator(size, this.dir);
+      sg.usePercentageCloserFiltering = true;
+      sg.filteringQuality = q === 'high' ? ShadowGenerator.QUALITY_HIGH : ShadowGenerator.QUALITY_MEDIUM;
+      sg.bias = 0.0025;
+      sg.normalBias = 0.02;
+      sg.setDarkness(0.32);
+      this.shadowGen = sg;
+      for (const mesh of this.scene.meshes) {
+        const meta = mesh.metadata as { castShadow?: boolean; noShadow?: boolean } | null;
+        if (meta && meta.castShadow && !meta.noShadow) sg.addShadowCaster(mesh, false);
+      }
+    } catch (err) {
+      console.warn('[render] shadows disabled', err);
+      this.shadowGen = null;
+    }
+  }
+
+  /**
+   * Помечает меши-потомки как источники теней и добавляет их в ShadowGenerator.
+   * Аддитивные/светящиеся материалы и плоскости-тени автоматически пропускаются.
+   */
+  registerShadowCaster(root: Mesh | TransformNode): void {
+    const meshes: AbstractMesh[] = root instanceof AbstractMesh ? [root, ...root.getChildMeshes(false)] : root.getChildMeshes(false);
+    for (const mesh of meshes) {
+      if (!(mesh instanceof AbstractMesh)) continue;
+      const meta = (mesh.metadata ?? {}) as { castShadow?: boolean; noShadow?: boolean };
+      if (meta.noShadow) continue;
+      const mat = mesh.material as StandardMaterial | null;
+      if (mat && (mat.disableLighting || mat.alphaMode === Constants.ALPHA_ADD)) {
+        mesh.receiveShadows = false;
+        continue;
+      }
+      mesh.metadata = { ...meta, castShadow: true };
+      mesh.receiveShadows = true;
+      this.shadowGen?.addShadowCaster(mesh, false);
+    }
+  }
+
+  registerShadowReceiver(mesh: AbstractMesh): void {
+    mesh.receiveShadows = true;
   }
 
   private disposePipeline(): void {
@@ -164,18 +228,18 @@ export class RenderScene {
       pipeline.imageProcessingEnabled = true;
       pipeline.imageProcessing.toneMappingEnabled = true;
       pipeline.imageProcessing.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
-      pipeline.imageProcessing.exposure = 1.12;
-      pipeline.imageProcessing.contrast = 1.16;
+      pipeline.imageProcessing.exposure = 1.2;
+      pipeline.imageProcessing.contrast = 1.12;
       pipeline.imageProcessing.vignetteEnabled = true;
-      pipeline.imageProcessing.vignetteWeight = 1.5;
+      pipeline.imageProcessing.vignetteWeight = 1.05;
       pipeline.imageProcessing.vignetteStretch = 0.5;
       pipeline.imageProcessing.vignetteColor = new Color4(0.02, 0.0, 0.04, 0);
       if (q === 'high') {
         pipeline.bloomEnabled = true;
-        pipeline.bloomThreshold = 0.82;
-        pipeline.bloomWeight = 0.16;
-        pipeline.bloomKernel = 48;
-        pipeline.bloomScale = 0.5;
+        pipeline.bloomThreshold = 0.86;
+        pipeline.bloomWeight = 0.13;
+        pipeline.bloomKernel = 40;
+        pipeline.bloomScale = 0.42;
         pipeline.grainEnabled = true;
         pipeline.grain.intensity = 6;
         pipeline.grain.animated = true;
@@ -197,10 +261,10 @@ export class RenderScene {
     this.scene.fogDensity = theme.fogDensity;
     this.hemi.diffuse = Color3.FromHexString(theme.hemiColor);
     this.hemi.groundColor = Color3.FromHexString(theme.hemiGround);
-    this.hemi.intensity = theme.hemiIntensity;
+    this.hemi.intensity = theme.hemiIntensity * 1.28;
     this.dir.diffuse = Color3.FromHexString(theme.dirColor);
     this.dir.direction = new Vector3(theme.dirDir[0], theme.dirDir[1], theme.dirDir[2]).normalize();
-    this.dir.intensity = theme.dirIntensity;
+    this.dir.intensity = theme.dirIntensity * 1.12;
     this.scene.ambientColor = Color3.FromHexString(theme.ambient);
   }
 
@@ -243,9 +307,9 @@ export class RenderScene {
       this.camX += (this.orbitX - this.camX) * k;
       this.camZ += (this.orbitZ - this.camZ) * k;
       cam.target.set(this.camX, 0.6, this.camZ);
-      cam.alpha = -Math.PI / 2 + Math.sin(this.orbitT * 0.16) * 0.55;
-      cam.beta = 0.8 + Math.sin(this.orbitT * 0.11) * 0.04;
-      cam.radius = 16.5 + Math.sin(this.orbitT * 0.19) * 1.6;
+      cam.alpha = -Math.PI / 2 + Math.sin(this.orbitT * 0.16) * 0.5;
+      cam.beta = 0.82 + Math.sin(this.orbitT * 0.11) * 0.035;
+      cam.radius = 21.5 + Math.sin(this.orbitT * 0.19) * 1.6;
       cam.fov = 0.72;
       return;
     }
@@ -303,6 +367,8 @@ export class RenderScene {
   dispose(): void {
     window.removeEventListener('resize', this.resizeHandler);
     this.disposePipeline();
+    this.shadowGen?.dispose();
+    this.shadowGen = null;
     this.glowLayer?.dispose();
     this.fx.clear();
     this.scene.dispose();

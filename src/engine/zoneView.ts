@@ -1,9 +1,11 @@
 import {
   Color3,
+  Color4,
   DynamicTexture,
   Matrix,
   Mesh,
   MeshBuilder,
+  ParticleSystem,
   Quaternion,
   Scene,
   StandardMaterial,
@@ -14,18 +16,39 @@ import {
 import { CELL_SIZE, THEMES, type PropKind, type ZoneTheme } from '../content/zones';
 import type { GenZone, PropPlacement } from './zoneGen';
 import type { SharedAssets } from './textures';
-import { createGroundTexture, createNeonTexture, createWallTexture, rgba, shadeHex } from './textures';
+import {
+  createBumpTexture,
+  createGroundTextures,
+  createNeonTexture,
+  createSkylineTextures,
+  createSkyTexture,
+  createWallTextures,
+  rgba,
+  shadeHex,
+} from './textures';
 
-// Визуальная часть зоны: пол, стены (тонкие инстансы), неон, пропсы.
-// Полностью пересоздаётся при смене зоны и корректно освобождает ресурсы.
+interface SkyDrone {
+  node: TransformNode;
+  cx: number;
+  cz: number;
+  rx: number;
+  rz: number;
+  baseY: number;
+  speed: number;
+  phase: number;
+}
+
+// Визуальная часть зоны: пол, стены (тонкие инстансы), небо и скайлайн,
+// объёмный свет, неон и пропсы. Полностью пересоздаётся при смене зоны.
 export class ZoneView {
+  readonly root: TransformNode;
   private readonly scene: Scene;
   private readonly assets: SharedAssets;
-  private readonly root: TransformNode;
   private readonly mats: StandardMaterial[] = [];
   private readonly texs: DynamicTexture[] = [];
   private readonly propMatCache = new Map<string, StandardMaterial>();
   private readonly signs: { mesh: Mesh; phase: number }[] = [];
+  private readonly drones: SkyDrone[] = [];
   private time = 0;
 
   constructor(scene: Scene, assets: SharedAssets, zone: GenZone) {
@@ -33,6 +56,7 @@ export class ZoneView {
     this.assets = assets;
     this.root = new TransformNode(`zone_${zone.seed}`, scene);
     const theme = THEMES[zone.theme];
+    this.buildSky(zone, theme);
     this.buildGround(zone, theme);
     this.buildWalls(zone, theme);
     for (const p of zone.props) this.buildProp(p, theme);
@@ -43,7 +67,15 @@ export class ZoneView {
     for (const s of this.signs) {
       const flicker = Math.sin(this.time * 11 + s.phase) > 0.93 ? 0.45 : 1;
       const mat = s.mesh.material as StandardMaterial | null;
-      if (mat) mat.alpha = 0.9 * flicker;
+      if (mat) mat.alpha = 0.94 * flicker;
+    }
+    for (const d of this.drones) {
+      const a = this.time * d.speed + d.phase;
+      d.node.position.set(
+        d.cx + Math.cos(a) * d.rx,
+        d.baseY + Math.sin(this.time * 0.6 + d.phase * 1.7) * 1.4,
+        d.cz + Math.sin(a) * d.rz,
+      );
     }
   }
 
@@ -56,6 +88,7 @@ export class ZoneView {
     this.texs.length = 0;
     this.propMatCache.clear();
     this.signs.length = 0;
+    this.drones.length = 0;
   }
 
   private own<T extends StandardMaterial>(m: T): T {
@@ -92,6 +125,8 @@ export class ZoneView {
     m.position.set(x, y, z);
     m.material = mat;
     m.isPickable = false;
+    m.receiveShadows = true;
+    m.metadata = { castShadow: true };
     return m;
   }
 
@@ -101,6 +136,8 @@ export class ZoneView {
     m.position.set(x, y, z);
     m.material = mat;
     m.isPickable = false;
+    m.receiveShadows = true;
+    m.metadata = { castShadow: true };
     return m;
   }
 
@@ -110,7 +147,18 @@ export class ZoneView {
     m.position.set(x, y, z);
     m.material = mat;
     m.isPickable = false;
+    m.receiveShadows = true;
+    m.metadata = { castShadow: true };
     return m;
+  }
+
+  private lightCone(parent: TransformNode, x: number, z: number, topY: number, height: number, topD: number, bottomD: number, color: string, alpha = 0.32): void {
+    const cone = MeshBuilder.CreateCylinder('light_cone', { height, diameterTop: topD, diameterBottom: bottomD, tessellation: 18 }, this.scene);
+    cone.parent = parent;
+    cone.position.set(x, topY - height / 2, z);
+    cone.material = this.additiveMat(color, alpha, this.assets.coneTex);
+    cone.isPickable = false;
+    cone.metadata = { noShadow: true };
   }
 
   private glowPool(parent: TransformNode, x: number, z: number, size: number, color: string, alpha = 0.3): void {
@@ -118,7 +166,7 @@ export class ZoneView {
     plane.parent = parent;
     plane.rotation.x = Math.PI / 2;
     plane.position.set(x, 0.045, z);
-    plane.material = this.additiveMat(color, alpha, this.assets.glowTex);
+    plane.material = this.additiveMat(color, alpha * 0.62, this.assets.glowTex);
     plane.isPickable = false;
   }
 
@@ -131,44 +179,180 @@ export class ZoneView {
     plane.isPickable = false;
   }
 
+  private buildSky(zone: GenZone, theme: ZoneTheme): void {
+    const worldW = zone.gridW * CELL_SIZE;
+    const worldH = zone.gridH * CELL_SIZE;
+    const cx = worldW / 2;
+    const cz = worldH / 2;
+    const span = Math.max(worldW, worldH);
+
+    // Купол неба с градиентом, звёздами, луной и разломом.
+    const skyTex = createSkyTexture(this.scene, theme);
+    this.texs.push(skyTex);
+    const dome = MeshBuilder.CreateSphere('sky_dome', { diameter: span * 3.4 + 200, segments: 20, sideOrientation: Mesh.BACKSIDE }, this.scene);
+    dome.parent = this.root;
+    dome.position.set(cx, -10, cz);
+    dome.isPickable = false;
+    dome.metadata = { noShadow: true };
+    const skyMat = this.own(new StandardMaterial('sky_mat', this.scene));
+    skyMat.disableLighting = true;
+    skyMat.diffuseColor = Color3.Black();
+    skyMat.specularColor = Color3.Black();
+    skyMat.emissiveTexture = skyTex;
+    skyMat.emissiveColor = new Color3(1, 1, 1);
+    skyMat.fogEnabled = false;
+    skyMat.disableDepthWrite = true;
+    skyMat.backFaceCulling = false;
+    dome.material = skyMat;
+
+    // Скайлайн: тонкие инстансы высоток вокруг игровой карты.
+    const skylineTex = createSkylineTextures(this.scene, theme);
+    this.texs.push(skylineTex.diffuse, skylineTex.emissive);
+    const bldMat = this.own(new StandardMaterial('skyline_mat', this.scene));
+    bldMat.diffuseTexture = skylineTex.diffuse;
+    bldMat.emissiveTexture = skylineTex.emissive;
+    bldMat.emissiveColor = new Color3(0.95, 0.95, 0.95);
+    bldMat.specularColor = new Color3(0.08, 0.08, 0.12);
+    bldMat.specularPower = 18;
+    const rand = (i: number) => {
+      const x = Math.sin(i * 91.7 + zone.seed * 0.0001) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    const mats: Matrix[] = [];
+    const cnt = 86;
+    for (let i = 0; i < cnt; i++) {
+      const a = (i / cnt) * Math.PI * 2 + rand(i) * 0.12;
+      const r = span * (0.68 + rand(i * 3.1) * 0.28);
+      const bx = cx + Math.cos(a) * r * 1.1;
+      const bz = cz + Math.sin(a) * r;
+      if (bx > -10 && bx < worldW + 10 && bz > -10 && bz < worldH + 10) continue;
+      const h = 18 + rand(i * 5.7) * (theme.id === 'core' ? 34 : 52);
+      const w = 5 + rand(i * 7.3) * 9;
+      const d = 5 + rand(i * 11.9) * 9;
+      mats.push(Matrix.Compose(new Vector3(w, h, d), Quaternion.RotationYawPitchRoll(rand(i * 2.3) * 3.1, 0, 0), new Vector3(bx, h / 2 - 1, bz)));
+    }
+    if (mats.length) {
+      const mesh = MeshBuilder.CreateBox('skyline', { size: 1 }, this.scene);
+      mesh.parent = this.root;
+      mesh.material = bldMat;
+      mesh.isPickable = false;
+      mesh.metadata = { noShadow: true };
+      mesh.thinInstanceAdd(mats);
+      mesh.thinInstanceRefreshBoundingInfo();
+    }
+
+    // Гигантская башня-ориентир на севере.
+    const towerX = cx + span * 0.18;
+    const towerZ = worldH + span * 0.2;
+    const tower = MeshBuilder.CreateCylinder('tower', { height: 74, diameterTop: 5, diameterBottom: 14, tessellation: 6 }, this.scene);
+    tower.parent = this.root;
+    tower.position.set(towerX, 35, towerZ);
+    tower.rotation.y = 0.4;
+    tower.material = this.propMat(shadeHex(theme.wallColors[0], -12));
+    tower.isPickable = false;
+    tower.metadata = { noShadow: true };
+    for (let i = 0; i < 4; i++) {
+      const band = MeshBuilder.CreateCylinder(`tower_band_${i}`, { height: 1.1, diameterTop: 7 - i * 0.6, diameterBottom: 8.2 - i * 0.6, tessellation: 6 }, this.scene);
+      band.parent = this.root;
+      band.position.set(towerX, 28 + i * 12, towerZ);
+      band.rotation.y = 0.4;
+      band.material = this.propMat(theme.accentColors[i % theme.accentColors.length], 2.2);
+      band.isPickable = false;
+      band.metadata = { noShadow: true };
+    }
+    const beacon = MeshBuilder.CreateSphere('tower_beacon', { diameter: 2.2, segments: 8 }, this.scene);
+    beacon.parent = this.root;
+    beacon.position.set(towerX, 73, towerZ);
+    beacon.material = this.propMat('#ff5a4a', 2.4);
+    beacon.isPickable = false;
+    beacon.metadata = { noShadow: true };
+    const bGlow = MeshBuilder.CreatePlane('tower_beacon_glow', { size: 16 }, this.scene);
+    bGlow.parent = this.root;
+    bGlow.position.set(towerX, 73, towerZ);
+    bGlow.billboardMode = Mesh.BILLBOARDMODE_ALL;
+    bGlow.material = this.additiveMat('#ff6a4a', 0.45, this.assets.glowTex);
+    bGlow.isPickable = false;
+    bGlow.metadata = { noShadow: true };
+
+    // Дрейфующие огни-дроны в небе.
+    const droneCount = theme.id === 'core' ? 4 : 6;
+    for (let i = 0; i < droneCount; i++) {
+      const node = new TransformNode(`drone_${i}`, this.scene);
+      node.parent = this.root;
+      const core = MeshBuilder.CreateSphere(`drone_core_${i}`, { diameter: 0.6, segments: 6 }, this.scene);
+      core.parent = node;
+      core.material = this.propMat('#ffe9b8', 2.4);
+      core.isPickable = false;
+      const halo = MeshBuilder.CreatePlane(`drone_halo_${i}`, { size: 4.2 }, this.scene);
+      halo.parent = node;
+      halo.billboardMode = Mesh.BILLBOARDMODE_ALL;
+      halo.material = this.additiveMat(i % 2 === 0 ? '#ffd28a' : theme.accentColors[i % theme.accentColors.length], 0.5, this.assets.glowTex);
+      halo.isPickable = false;
+      this.drones.push({
+        node,
+        cx: cx + (rand(i * 3.7) - 0.5) * worldW * 0.4,
+        cz: cz + (rand(i * 6.1) - 0.5) * worldH * 0.4,
+        rx: 18 + rand(i * 8.9) * 34,
+        rz: 14 + rand(i * 4.3) * 26,
+        baseY: 22 + rand(i * 5.3) * 22,
+        speed: 0.06 + rand(i * 2.9) * 0.08,
+        phase: rand(i * 9.1) * 6.28,
+      });
+    }
+  }
+
   private buildGround(zone: GenZone, theme: ZoneTheme): void {
     const worldW = zone.gridW * CELL_SIZE;
     const worldH = zone.gridH * CELL_SIZE;
-    const groundTex = createGroundTexture(this.scene, zone, theme);
-    groundTex.anisotropicFilteringLevel = 4;
-    this.texs.push(groundTex);
+    const tex = createGroundTextures(this.scene, zone, theme);
+    this.texs.push(tex.diffuse, tex.emissive);
 
     const ground = MeshBuilder.CreateGround('ground', { width: worldW, height: worldH, subdivisions: 1 }, this.scene);
     ground.parent = this.root;
     ground.position.set(worldW / 2, 0, worldH / 2);
+    ground.receiveShadows = true;
+    ground.metadata = { noShadow: true };
     const mat = this.own(new StandardMaterial('ground_mat', this.scene));
-    mat.diffuseTexture = groundTex;
-    mat.emissiveTexture = groundTex;
-    mat.emissiveColor = new Color3(0.26, 0.26, 0.28);
-    mat.specularColor = new Color3(0.22, 0.24, 0.3);
-    mat.specularPower = 42;
+    mat.diffuseTexture = tex.diffuse;
+    mat.emissiveTexture = tex.emissive;
+    mat.emissiveColor = new Color3(0.82, 0.82, 0.82);
+    mat.specularColor = new Color3(0.28, 0.3, 0.38);
+    mat.specularPower = 52;
+    const bump = createBumpTexture(this.scene, `ground_bump_${zone.seed}`);
+    bump.uScale = zone.gridW * 0.9;
+    bump.vScale = zone.gridH * 0.9;
+    bump.level = 0.35;
+    this.texs.push(bump);
+    mat.bumpTexture = bump;
     ground.material = mat;
     ground.isPickable = false;
 
     // Тёмная бездна под картой (чтобы фон не просвечивал).
-    const abyss = MeshBuilder.CreateGround('abyss', { width: worldW + 180, height: worldH + 180, subdivisions: 1 }, this.scene);
+    const abyss = MeshBuilder.CreateGround('abyss', { width: worldW + 220, height: worldH + 220, subdivisions: 1 }, this.scene);
     abyss.parent = this.root;
-    abyss.position.set(worldW / 2, -0.25, worldH / 2);
+    abyss.position.set(worldW / 2, -0.3, worldH / 2);
+    abyss.isPickable = false;
+    abyss.metadata = { noShadow: true };
     const abyssMat = this.propMat('#05070b');
     abyssMat.specularColor = Color3.Black();
     abyss.material = abyssMat;
-    abyss.isPickable = false;
   }
 
   private buildWalls(zone: GenZone, theme: ZoneTheme): void {
-    const wallTex = createWallTexture(this.scene, theme);
-    this.texs.push(wallTex);
+    const wallTex = createWallTextures(this.scene, theme);
+    this.texs.push(wallTex.diffuse, wallTex.emissive);
     const wallMat = this.own(new StandardMaterial('wall_mat', this.scene));
-    wallMat.diffuseTexture = wallTex;
-    wallMat.emissiveTexture = wallTex;
-    wallMat.emissiveColor = new Color3(0.22, 0.22, 0.24);
-    wallMat.specularColor = new Color3(0.12, 0.13, 0.16);
-    wallMat.specularPower = 22;
+    wallMat.diffuseTexture = wallTex.diffuse;
+    wallMat.emissiveTexture = wallTex.emissive;
+    wallMat.emissiveColor = new Color3(0.88, 0.88, 0.88);
+    wallMat.specularColor = new Color3(0.16, 0.17, 0.2);
+    wallMat.specularPower = 26;
+    const wallBump = createBumpTexture(this.scene, `wall_bump_${zone.seed}`);
+    wallBump.uScale = 2.5;
+    wallBump.vScale = 2.5;
+    wallBump.level = 0.4;
+    this.texs.push(wallBump);
+    wallMat.bumpTexture = wallBump;
 
     const trimMat = this.propMat(shadeHex(theme.wallColors[0], 26));
     const H = theme.wallHeight;
@@ -223,6 +407,8 @@ export class ZoneView {
       mesh.parent = this.root;
       mesh.material = mat;
       mesh.isPickable = false;
+      mesh.receiveShadows = true;
+      mesh.metadata = { noShadow: true };
       mesh.thinInstanceAdd(matrices);
       mesh.thinInstanceRefreshBoundingInfo();
     };
@@ -285,36 +471,69 @@ export class ZoneView {
   }
 
   private buildCar(node: TransformNode, variant: number, accent: string): void {
-    const colors = ['#5a1f24', '#1f3350', '#3a3f47', '#6b5a1c', '#23262b'];
+    const colors = ['#6a1f26', '#1f3a5e', '#3c434f', '#7a6520', '#23262b'];
     const body = this.propMat(colors[variant % colors.length]);
-    const dark = this.propMat('#0e1014');
-    const glass = this.propMat('#16222e', 0.25);
-    this.groundShadow(node, 0, 0, 2.6, 4.6);
-    this.box(node, 'car_body', 1.9, 0.5, 3.8, 0, 0.55, 0, body);
-    this.box(node, 'car_hood', 1.82, 0.16, 1.0, 0, 0.85, 1.3, body);
-    this.box(node, 'car_cabin', 1.62, 0.52, 1.9, 0, 1.06, -0.25, body);
-    this.box(node, 'car_glass', 1.64, 0.34, 1.56, 0, 1.1, -0.25, glass);
-    this.box(node, 'car_lightF', 1.5, 0.1, 0.08, 0, 0.72, 1.92, this.propMat('#dff3ff', 2));
-    this.box(node, 'car_lightB', 1.5, 0.1, 0.08, 0, 0.72, -1.92, this.propMat('#ff3344', 1.6));
-    this.box(node, 'car_underglow', 1.5, 0.04, 3.2, 0, 0.26, 0, this.propMat(accent, 1.4));
+    const dark = this.propMat('#0c0e12');
+    const glass = this.propMat('#162432', 0.3);
+    const chrome = this.propMat('#8e97a4');
+    this.groundShadow(node, 0, 0, 2.7, 4.8);
+    // Кузов: нижняя часть, капот, крыша и стёкла.
+    this.box(node, 'car_body', 1.86, 0.4, 3.7, 0, 0.56, 0, body);
+    this.box(node, 'car_sill', 1.9, 0.16, 3.3, 0, 0.34, 0, dark);
+    const hood = this.box(node, 'car_hood', 1.74, 0.18, 1.32, 0, 0.82, 1.15, body);
+    hood.rotation.x = 0.07;
+    const trunk = this.box(node, 'car_trunk', 1.74, 0.16, 0.62, 0, 0.83, -1.52, body);
+    trunk.rotation.x = -0.05;
+    this.box(node, 'car_cabin', 1.56, 0.44, 1.72, 0, 1.02, -0.28, body);
+    const windF = this.box(node, 'car_windF', 1.46, 0.06, 0.82, 0, 0.98, 0.7, glass);
+    windF.rotation.x = -0.62;
+    const windB = this.box(node, 'car_windB', 1.46, 0.06, 0.76, 0, 0.98, -1.26, glass);
+    windB.rotation.x = 0.58;
+    this.box(node, 'car_roof', 1.42, 0.05, 1.28, 0, 1.25, -0.3, body);
+    this.box(node, 'car_glassL', 0.04, 0.3, 1.36, -0.79, 1.06, -0.3, glass);
+    this.box(node, 'car_glassR', 0.04, 0.3, 1.36, 0.79, 1.06, -0.3, glass);
+    // Бамперы, решётка, выхлоп.
+    this.box(node, 'car_bumperF', 1.9, 0.2, 0.16, 0, 0.44, 1.9, dark);
+    this.box(node, 'car_bumperB', 1.9, 0.2, 0.16, 0, 0.44, -1.88, dark);
+    this.box(node, 'car_grille', 0.9, 0.12, 0.06, 0, 0.66, 1.89, chrome);
+    // Фары и стоп-сигналы.
+    this.box(node, 'car_lightF_L', 0.46, 0.09, 0.08, -0.58, 0.74, 1.86, this.propMat('#dff3ff', 2.2));
+    this.box(node, 'car_lightF_R', 0.46, 0.09, 0.08, 0.58, 0.74, 1.86, this.propMat('#dff3ff', 2.2));
+    this.box(node, 'car_lightB', 1.42, 0.08, 0.07, 0, 0.76, -1.9, this.propMat('#ff3344', 1.8));
+    // Неоновая подсветка днища.
+    this.box(node, 'car_underglow', 1.5, 0.045, 3.2, 0, 0.25, 0, this.propMat(accent, 1.5));
+    // Колёса с дисками.
     for (const sx of [-1, 1]) {
-      for (const sz of [-1.25, 1.25]) {
-        const w = this.cyl(node, 'car_wheel', 0.26, 0.64, 0.64, sx * 0.95, 0.34, sz, dark, 12);
+      for (const sz of [-1.24, 1.24]) {
+        const w = this.cyl(node, 'car_wheel', 0.28, 0.68, 0.68, sx * 0.94, 0.35, sz, dark, 14);
         w.rotation.z = Math.PI / 2;
+        const rim = this.cyl(node, 'car_rim', 0.1, 0.4, 0.4, sx * 1.08, 0.35, sz, chrome, 10);
+        rim.rotation.z = Math.PI / 2;
       }
     }
-    this.glowPool(node, 0, 1.4, 3.4, accent, 0.18);
+    if (variant % 2 === 1) {
+      // Антикрыло.
+      this.box(node, 'car_spoiler', 1.6, 0.06, 0.24, 0, 1.02, -1.74, dark);
+      this.box(node, 'car_spoilerL', 0.08, 0.2, 0.16, -0.62, 0.92, -1.72, dark);
+      this.box(node, 'car_spoilerR', 0.08, 0.2, 0.16, 0.62, 0.92, -1.72, dark);
+    }
+    // Световые пятна от фар и неона.
+    this.glowPool(node, 0, 2.6, 4.6, '#bfe4ff', 0.22);
+    this.glowPool(node, 0, 0, 4.2, accent, 0.2);
   }
 
   private buildStreetlight(node: TransformNode, accent: string): void {
     const metal = this.propMat('#262b33');
-    const warm = this.propMat('#ffd9a0', 2.2);
+    const warm = this.propMat('#ffd9a0', 2.4);
     this.groundShadow(node, 0, 0, 0.8, 0.8);
-    this.cyl(node, 'pole', 4.3, 0.13, 0.2, 0, 2.15, 0, metal);
-    this.box(node, 'arm', 0.12, 0.12, 1.3, 0, 4.22, 0.6, metal);
-    this.box(node, 'lamp', 0.55, 0.14, 0.34, 0, 4.15, 1.2, warm);
-    this.glowPool(node, 0, 1.2, 6.5, '#ffcf8a', 0.3);
-    this.glowPool(node, 0, 1.2, 2.4, '#ffe6b8', 0.25);
+    this.cyl(node, 'pole', 4.3, 0.12, 0.22, 0, 2.15, 0, metal);
+    this.cyl(node, 'pole_base', 0.4, 0.34, 0.42, 0, 0.2, 0, metal);
+    this.box(node, 'arm', 0.12, 0.12, 1.5, 0, 4.24, 0.62, metal);
+    this.box(node, 'arm_support', 0.08, 0.08, 1.0, 0, 4.34, 0.35, metal).rotation.x = -0.35;
+    this.box(node, 'lamp', 0.58, 0.15, 0.4, 0, 4.14, 1.32, warm);
+    this.lightCone(node, 0, 1.32, 4.08, 3.8, 0.55, 4.2, '#ffe2ad', 0.2);
+    this.glowPool(node, 0, 1.32, 7.2, '#ffcf8a', 0.32);
+    this.glowPool(node, 0, 1.32, 2.6, '#ffe6b8', 0.26);
   }
 
   private buildSign(node: TransformNode, variant: number, theme: ZoneTheme): void {
@@ -496,6 +715,11 @@ export class ZoneView {
   }
 }
 
+function portalColor(hex: string, alpha: number): Color4 {
+  const c = Color3.FromHexString(hex);
+  return new Color4(c.r, c.g, c.b, alpha);
+}
+
 export interface PortalVisual {
   root: TransformNode;
   update(dt: number): void;
@@ -505,88 +729,188 @@ export interface PortalVisual {
 export function createPortalVisual(scene: Scene, assets: SharedAssets, x: number, z: number, color: string): PortalVisual {
   const root = new TransformNode('portal_visual', scene);
   root.position.set(x, 0, z);
+  root.scaling.setAll(0.76);
   const mats: StandardMaterial[] = [];
   const texs: DynamicTexture[] = [];
 
+  // Материал каркасных колец и рун.
   const ringMat = new StandardMaterial('portal_ring_mat', scene);
-  ringMat.diffuseColor = Color3.Black();
-  ringMat.specularColor = Color3.Black();
-  ringMat.emissiveColor = Color3.FromHexString(color).scale(1.8);
-  ringMat.disableLighting = true;
+  ringMat.diffuseColor = Color3.FromHexString('#1a1f29');
+  ringMat.specularColor = new Color3(0.35, 0.35, 0.4);
+  ringMat.emissiveColor = Color3.FromHexString(color).scale(0.4);
   mats.push(ringMat);
+  const glowRingMat = new StandardMaterial('portal_glowring_mat', scene);
+  glowRingMat.diffuseColor = Color3.Black();
+  glowRingMat.specularColor = Color3.Black();
+  glowRingMat.emissiveColor = Color3.FromHexString(color).scale(1.35);
+  glowRingMat.disableLighting = true;
+  mats.push(glowRingMat);
+  const runeMat = new StandardMaterial('portal_rune_mat', scene);
+  runeMat.diffuseColor = Color3.Black();
+  runeMat.specularColor = Color3.Black();
+  runeMat.emissiveColor = Color3.FromHexString('#ffffff').scale(1.6);
+  runeMat.disableLighting = true;
+  mats.push(runeMat);
 
-  const ring = MeshBuilder.CreateTorus('portal_ring', { diameter: 3.3, thickness: 0.22, tessellation: 32 }, scene);
+  const ring = MeshBuilder.CreateTorus('portal_ring', { diameter: 3.45, thickness: 0.24, tessellation: 36 }, scene);
   ring.parent = root;
   ring.rotation.x = Math.PI / 2;
-  ring.position.y = 2.0;
+  ring.position.y = 2.05;
   ring.material = ringMat;
   ring.isPickable = false;
 
-  const ring2 = MeshBuilder.CreateTorus('portal_ring2', { diameter: 2.5, thickness: 0.1, tessellation: 24 }, scene);
+  const ringGlow = MeshBuilder.CreateTorus('portal_ring_glow', { diameter: 3.2, thickness: 0.08, tessellation: 36 }, scene);
+  ringGlow.parent = root;
+  ringGlow.rotation.x = Math.PI / 2;
+  ringGlow.position.y = 2.05;
+  ringGlow.material = glowRingMat;
+  ringGlow.isPickable = false;
+
+  const ring2 = MeshBuilder.CreateTorus('portal_ring2', { diameter: 2.62, thickness: 0.09, tessellation: 28 }, scene);
   ring2.parent = root;
   ring2.rotation.x = Math.PI / 2;
-  ring2.position.y = 2.0;
-  ring2.material = ringMat;
+  ring2.position.y = 2.05;
+  ring2.material = runeMat;
   ring2.isPickable = false;
 
-  const swirlMat = assets.additiveMaterial('portal_swirl_mat', color, 0.95, assets.glowTex);
+  // Тёмная глубина портала за вихрем.
+  const voidMat = new StandardMaterial('portal_void_mat', scene);
+  voidMat.diffuseColor = Color3.Black();
+  voidMat.specularColor = Color3.Black();
+  voidMat.emissiveColor = Color3.FromHexString(shadeHex(color, -150));
+  voidMat.disableLighting = true;
+  voidMat.backFaceCulling = false;
+  voidMat.alpha = 0.92;
+  mats.push(voidMat);
+  const voidDisc = MeshBuilder.CreateDisc('portal_void', { radius: 1.3, tessellation: 32 }, scene);
+  voidDisc.parent = root;
+  voidDisc.position.set(0, 2.05, -0.02);
+  voidDisc.material = voidMat;
+  voidDisc.isPickable = false;
+
+  // Слои вихря.
+  const swirlMat = assets.additiveMaterial('portal_swirl_mat', color, 0.78, assets.portalTex);
   mats.push(swirlMat);
-  const swirl = MeshBuilder.CreatePlane('portal_swirl', { size: 3.0 }, scene);
+  const swirl = MeshBuilder.CreatePlane('portal_swirl', { size: 3.2 }, scene);
   swirl.parent = root;
-  swirl.position.set(0, 2.0, 0.02);
+  swirl.position.set(0, 2.05, 0.03);
   swirl.material = swirlMat;
   swirl.isPickable = false;
 
-  const swirl2Mat = assets.additiveMaterial('portal_swirl2_mat', '#ffffff', 0.7, assets.ringTex);
+  const swirl2Mat = assets.additiveMaterial('portal_swirl2_mat', '#ffffff', 0.4, assets.portalTex);
   mats.push(swirl2Mat);
-  const swirl2 = MeshBuilder.CreatePlane('portal_swirl2', { size: 2.4 }, scene);
+  const swirl2 = MeshBuilder.CreatePlane('portal_swirl2', { size: 2.6 }, scene);
   swirl2.parent = root;
-  swirl2.position.set(0, 2.0, 0.04);
+  swirl2.position.set(0, 2.05, 0.05);
   swirl2.material = swirl2Mat;
   swirl2.isPickable = false;
 
-  const poolMat = assets.additiveMaterial('portal_pool_mat', color, 0.55, assets.ringTex);
+  // Световой столб над порталом.
+  const beamMat = assets.additiveMaterial('portal_beam_mat', color, 0.1);
+  mats.push(beamMat);
+  const beam = MeshBuilder.CreateCylinder('portal_beam', { height: 11, diameterTop: 1.1, diameterBottom: 3.0, tessellation: 20 }, scene);
+  beam.parent = root;
+  beam.position.y = 5.6;
+  beam.material = beamMat;
+  beam.isPickable = false;
+  beam.metadata = { noShadow: true };
+
+  // Руническая площадка.
+  const poolMat = assets.additiveMaterial('portal_pool_mat', color, 0.42, assets.ringTex);
   mats.push(poolMat);
-  const pool = MeshBuilder.CreatePlane('portal_pool', { size: 6.2 }, scene);
+  const pool = MeshBuilder.CreatePlane('portal_pool', { size: 7.6 }, scene);
   pool.parent = root;
   pool.rotation.x = Math.PI / 2;
   pool.position.y = 0.06;
   pool.material = poolMat;
   pool.isPickable = false;
 
+  const poolGlowMat = assets.additiveMaterial('portal_poolglow_mat', color, 0.26, assets.glowTex);
+  mats.push(poolGlowMat);
+  const poolGlow = MeshBuilder.CreatePlane('portal_poolglow', { size: 5.6 }, scene);
+  poolGlow.parent = root;
+  poolGlow.rotation.x = Math.PI / 2;
+  poolGlow.position.y = 0.05;
+  poolGlow.material = poolGlowMat;
+  poolGlow.isPickable = false;
+
+  // Опоры с рунными полосами и перекладиной.
   for (const side of [-1, 1]) {
-    const postMat = new StandardMaterial(`portal_post_${side}`, scene);
-    postMat.diffuseColor = Color3.FromHexString('#1a1f29');
-    postMat.emissiveColor = Color3.FromHexString(color).scale(0.25);
-    postMat.specularColor = new Color3(0.3, 0.3, 0.35);
-    mats.push(postMat);
-    const post = MeshBuilder.CreateBox(`portal_post_${side}`, { width: 0.42, height: 4.2, depth: 0.42 }, scene);
+    const post = MeshBuilder.CreateBox(`portal_post_${side}`, { width: 0.46, height: 4.3, depth: 0.46 }, scene);
     post.parent = root;
-    post.position.set(side * 1.85, 2.1, 0);
-    post.material = postMat;
+    post.position.set(side * 1.9, 2.15, 0);
+    post.material = ringMat;
     post.isPickable = false;
-    const cap = MeshBuilder.CreateBox(`portal_cap_${side}`, { width: 0.3, height: 0.14, depth: 0.5 }, scene);
+    post.receiveShadows = true;
+    post.metadata = { castShadow: true };
+    const cap = MeshBuilder.CreateBox(`portal_cap_${side}`, { width: 0.32, height: 0.16, depth: 0.56 }, scene);
     cap.parent = root;
-    cap.position.set(side * 1.85, 4.05, 0);
-    cap.material = ringMat;
+    cap.position.set(side * 1.9, 4.18, 0);
+    cap.material = glowRingMat;
     cap.isPickable = false;
+    const rune = MeshBuilder.CreateBox(`portal_post_rune_${side}`, { width: 0.06, height: 2.6, depth: 0.06 }, scene);
+    rune.parent = root;
+    rune.position.set(side * 1.66, 2.0, 0.16);
+    rune.material = glowRingMat;
+    rune.isPickable = false;
   }
+  const lintel = MeshBuilder.CreateBox('portal_lintel', { width: 4.3, height: 0.34, depth: 0.5 }, scene);
+  lintel.parent = root;
+  lintel.position.set(0, 4.42, 0);
+  lintel.material = ringMat;
+  lintel.isPickable = false;
+  lintel.receiveShadows = true;
+  lintel.metadata = { castShadow: true };
+  const lintelGlow = MeshBuilder.CreateBox('portal_lintel_glow', { width: 2.4, height: 0.09, depth: 0.55 }, scene);
+  lintelGlow.parent = root;
+  lintelGlow.position.set(0, 4.42, 0);
+  lintelGlow.material = glowRingMat;
+  lintelGlow.isPickable = false;
+
+  // Частицы, втягивающиеся в портал.
+  const ps = new ParticleSystem('portal_particles', 90, scene);
+  ps.particleTexture = assets.particleTex;
+  ps.emitter = new Vector3(x, 0.35, z);
+  ps.minEmitBox = new Vector3(-2.3, 0, -0.5);
+  ps.maxEmitBox = new Vector3(2.3, 2.8, 0.5);
+  ps.color1 = portalColor(color, 0.9);
+  ps.color2 = portalColor('#ffffff', 0.55);
+  ps.colorDead = portalColor(color, 0);
+  ps.minSize = 0.1;
+  ps.maxSize = 0.34;
+  ps.minLifeTime = 0.9;
+  ps.maxLifeTime = 2.1;
+  ps.emitRate = 26;
+  ps.direction1 = new Vector3(-0.3, 0.9, -0.2);
+  ps.direction2 = new Vector3(0.3, 1.7, 0.2);
+  ps.minEmitPower = 0.4;
+  ps.maxEmitPower = 1.3;
+  ps.gravity = new Vector3(0, 0.45, 0);
+  ps.blendMode = ParticleSystem.BLENDMODE_ADD;
+  ps.start();
 
   let t = 0;
   return {
     root,
     update(dt: number) {
       t += dt;
-      swirl.rotation.z -= dt * 1.4;
-      swirl2.rotation.z += dt * 2.2;
-      const pulse = 1 + Math.sin(t * 2.1) * 0.06;
+      swirl.rotation.z -= dt * 1.5;
+      swirl2.rotation.z += dt * 2.4;
+      const pulse = 1 + Math.sin(t * 2.1) * 0.055;
       swirl.scaling.set(pulse, pulse, 1);
       swirl2.scaling.set(2 - pulse, 2 - pulse, 1);
       ring2.rotation.z += dt * 0.6;
-      pool.scaling.set(1 + Math.sin(t * 1.7) * 0.05, 1 + Math.sin(t * 1.7) * 0.05, 1);
-      swirlMat.alpha = 0.75 + Math.sin(t * 3.3) * 0.15;
+      ringGlow.rotation.z -= dt * 0.3;
+      pool.rotation.z += dt * 0.15;
+      pool.scaling.set(2 + Math.sin(t * 1.7) * 0.08, 2 + Math.sin(t * 1.7) * 0.08, 1);
+      swirlMat.alpha = 0.78 + Math.sin(t * 3.3) * 0.1;
+      swirl2Mat.alpha = 0.4 + Math.sin(t * 4.1 + 1) * 0.1;
+      beamMat.alpha = 0.1 + Math.sin(t * 1.9) * 0.025;
+      poolMat.alpha = 0.42 + Math.sin(t * 2.3) * 0.09;
     },
     dispose() {
+      ps.stop();
+      ps.dispose();
       root.dispose(false, false);
       for (const m of mats) m.dispose();
       for (const tx of texs) tx.dispose();

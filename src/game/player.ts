@@ -62,6 +62,7 @@ export class Player {
       },
       `player_${data.classId}`,
     );
+    game.render.registerShadowCaster(this.model.root);
   }
 
   spawnAt(pos: Vec2): void {

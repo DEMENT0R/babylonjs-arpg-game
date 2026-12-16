@@ -140,10 +140,12 @@ export class Enemy {
         weapon: MODEL_TO_WEAPON[this.def.model],
         weaponColor: this.def.palette.accent,
         scale: this.scale,
+        softBlob: true,
       },
       `enemy_${this.def.id}_${this.uid}`,
     );
     this.model.setPosition(this.pos.x, this.pos.z);
+    game.render.registerShadowCaster(this.model.root);
 
     if (this.elite || this.isBoss) {
       this.createAura();
