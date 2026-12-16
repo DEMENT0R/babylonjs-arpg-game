@@ -9,6 +9,7 @@ import { RARITY_INFO, SLOT_LABELS, EQUIP_SLOT_LABELS } from '../content/items';
 import { buyPriceFor, sellPriceFor } from '../game/stats';
 import { bossForDepth } from '../content/enemies';
 import { themeForDepth } from '../content/zones';
+import { GAME_INFO, CHANGELOG, CHANGE_LABELS } from '../content/changelog';
 import { iconSvg } from '../content/icons';
 import { itemIconHtml, itemTooltipHtml, skillTooltipHtml } from './tooltip';
 import { drawZoneMap } from './minimap';
@@ -521,6 +522,7 @@ function mountPause(ui: UI, host: HTMLElement): void {
       <button class="btn" data-open="map">Карта</button>
       <button class="btn" data-open="settings">Настройки</button>
       <button class="btn" data-open="controls">Управление</button>
+      <button class="btn" data-open="about">Ченджлог и создатели</button>
       <button class="btn danger" data-act="menu">Выйти в главное меню</button>
     </div>
   </div>`;
@@ -579,6 +581,7 @@ function mountSettings(ui: UI, host: HTMLElement): void {
       <h3>Прочее</h3>
       <div class="set-buttons">
         <button class="btn" data-act="fullscreen">Во весь экран</button>
+        <button class="btn" data-act="about">Ченджлог и создатели</button>
         <button class="btn danger" data-act="wipe">Удалить сохранение</button>
       </div>
       <div class="set-note">Настройки сохраняются автоматически в браузере. В игре доступны три схемы управления: клавиатура с мышью, геймпад и сенсор.</div>
@@ -623,6 +626,9 @@ function mountSettings(ui: UI, host: HTMLElement): void {
     } catch {
       game.toast('Полноэкранный режим недоступен', 'warn');
     }
+  });
+  host.querySelector<HTMLButtonElement>('[data-act="about"]')?.addEventListener('click', () => {
+    game.openPanel('about');
   });
   host.querySelector<HTMLButtonElement>('[data-act="wipe"]')?.addEventListener('click', () => {
     const ok = window.confirm('Удалить сохранение персонажа? Это действие необратимо.');
@@ -917,6 +923,52 @@ function mountDeath(ui: UI, host: HTMLElement): void {
   host.querySelector<HTMLButtonElement>('[data-act="respawn"]')?.addEventListener('click', () => game.respawn());
 }
 
+// ─────────────────────────── Ченджлог и создатели ───────────────────────────
+
+function mountAbout(ui: UI, host: HTMLElement): void {
+  const info = GAME_INFO;
+  const author = info.author;
+  const releases = CHANGELOG.map(
+    (rel) => `<article class="cl-entry">
+      <div class="cl-head"><span class="cl-ver">v${esc(rel.version)}</span><span class="cl-date">${esc(rel.date)}</span></div>
+      <div class="cl-title">${esc(rel.title)}</div>
+      <ul class="cl-list">${rel.changes
+        .map((c) => `<li class="cl-item"><span class="cl-tag cl-${c.kind}">${esc(CHANGE_LABELS[c.kind])}</span><span>${esc(c.text)}</span></li>`)
+        .join('')}</ul>
+    </article>`,
+  ).join('');
+  const credits = info.credits
+    .map(
+      (c) => `<li class="credit-item"><b>${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.name)}</a>` : esc(c.name)}</b><span>${esc(c.role)}</span></li>`,
+    )
+    .join('');
+  const legal = info.legal.map((l) => `<p>${esc(l)}</p>`).join('');
+  const body = `<div class="about-layout">
+    <section class="about-changelog">
+      <div class="about-current"><span class="about-version">Версия ${esc(info.version)}</span><span class="about-date">обновлено ${esc(info.updated)}</span></div>
+      ${releases}
+    </section>
+    <aside class="about-side">
+      <div class="creator-card">
+        <div class="creator-role">Автор и ведущий разработчик</div>
+        <div class="creator-name">${esc(author.name)}</div>
+        <div class="creator-alias">${esc(author.alias)}</div>
+        <p class="creator-desc">${esc(author.role)}</p>
+        <div class="creator-links">
+          <a href="${esc(author.github)}" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="${esc(author.repo)}" target="_blank" rel="noopener noreferrer">Репозиторий</a>
+        </div>
+      </div>
+      <div class="section-title">Технологии и благодарности</div>
+      <ul class="credit-list">${credits}</ul>
+      <div class="about-note">${legal}</div>
+      <div class="about-note">Та же информация в репозитории: <code>CHANGELOG.md</code> и <code>CREDITS.md</code>.</div>
+    </aside>
+  </div>`;
+  host.innerHTML = panelShell(ui, 'about', 'Ченджлог и создатели', `${info.title} · версия ${info.version}`, body, 'Esc — закрыть', 'panel-wide');
+  bindShell(host, ui);
+}
+
 // ─────────────────────────── Точка входа ───────────────────────────
 
 export function mountPanel(ui: UI, name: PanelName, host: HTMLElement): void {
@@ -944,6 +996,9 @@ export function mountPanel(ui: UI, name: PanelName, host: HTMLElement): void {
       break;
     case 'controls':
       mountControls(ui, host);
+      break;
+    case 'about':
+      mountAbout(ui, host);
       break;
     case 'dialogue':
       mountDialogue(ui, host);

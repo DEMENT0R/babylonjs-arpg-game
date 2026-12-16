@@ -5,6 +5,7 @@ import type { Game } from '../game/game';
 import { xpToNext } from '../game/stats';
 import { DIFFICULTIES } from '../content/difficulties';
 import { SKILLS, skillsForClass } from '../content/skills';
+import { GAME_INFO } from '../content/changelog';
 import { iconSvg } from '../content/icons';
 import { loadSave } from '../core/save';
 import { drawZoneMap } from './minimap';
@@ -258,8 +259,9 @@ export class UI {
           <button class="btn ${save ? '' : 'primary'}" data-act="new">${save ? 'Новая игра' : 'Начать игру'}</button>
           <button class="btn" data-act="settings">Настройки</button>
           <button class="btn" data-act="controls">Управление</button>
+          <button class="btn" data-act="about">Ченджлог и создатели</button>
         </div>
-        <div class="title-foot">Babylon.js · Diablo-подобная ARPG · мышь и клавиатура, геймпад, сенсор</div>
+        <div class="title-foot">v${GAME_INFO.version} · © 2026 ${GAME_INFO.author.name} (${GAME_INFO.author.alias}) · Babylon.js · Diablo-подобная ARPG · мышь/клавиатура/геймпад/сенсор</div>
       </div>
     `;
     this.screens.appendChild(div);
@@ -273,6 +275,7 @@ export class UI {
         else if (act === 'new') this.game.openClassSelect();
         else if (act === 'settings') this.game.openPanel('settings');
         else if (act === 'controls') this.game.openPanel('controls');
+        else if (act === 'about') this.game.openPanel('about');
       });
     });
   }

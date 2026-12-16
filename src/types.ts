@@ -232,6 +232,7 @@ export type PanelName =
   | 'pause'
   | 'settings'
   | 'controls'
+  | 'about'
   | 'dialogue'
   | 'vendor'
   | 'stash'

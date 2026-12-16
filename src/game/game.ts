@@ -1001,7 +1001,7 @@ export class Game {
 
   openPanel(name: PanelName): void {
     if (this.state === 'title' || this.state === 'classSelect') {
-      if (name === 'settings' || name === 'controls') {
+      if (name === 'settings' || name === 'controls' || name === 'about') {
         this.panel = name;
         this.ui.openPanel(name);
         this.audio.play('uiOpen');
@@ -1017,8 +1017,12 @@ export class Game {
     if (this.player?.dead) return;
     if (name === 'dialogue' && !this.dialogueNpc) return;
     if (name === 'vendor' && !this.vendorNpc) return;
-    if ((name === 'settings' || name === 'controls') && this.panel === 'pause') this.subPanelReturn = 'pause';
-    else if (name !== 'settings' && name !== 'controls') this.subPanelReturn = null;
+    const overlayPanel = name === 'settings' || name === 'controls' || name === 'about';
+    if (overlayPanel && (this.panel === 'pause' || (this.panel === 'settings' && this.subPanelReturn === 'pause'))) {
+      this.subPanelReturn = 'pause';
+    } else if (!overlayPanel) {
+      this.subPanelReturn = null;
+    }
     this.input.lmbDown = false;
     this.input.rmbDown = false;
     this.input.consumeLmbPress();
@@ -1033,7 +1037,8 @@ export class Game {
     if (!cur || cur === 'death') return;
     if (cur === 'dialogue') this.dialogueNpc = null;
     if (cur === 'vendor') this.vendorNpc = null;
-    if ((cur === 'settings' || cur === 'controls') && this.subPanelReturn) {
+    const overlayPanel = cur === 'settings' || cur === 'controls' || cur === 'about';
+    if (overlayPanel && this.subPanelReturn) {
       this.panel = this.subPanelReturn;
       this.subPanelReturn = null;
       this.ui.openPanel(this.panel);
