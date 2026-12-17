@@ -1175,6 +1175,26 @@ export class Game {
     }
   }
 
+  /** Сдать задание текущему NPC в открытом диалоге. */
+  turnInQuest(questId: string): void {
+    const npcId = this.dialogueNpc;
+    if (!npcId || this.state !== 'playing') return;
+    if (this.quests.turnIn(questId, npcId)) {
+      this.ui.refreshPanel();
+      this.saveSoon();
+    }
+  }
+
+  /** Взять задание у текущего NPC в открытом диалоге. */
+  acceptQuest(questId: string): void {
+    const npcId = this.dialogueNpc;
+    if (!npcId || this.state !== 'playing') return;
+    if (this.quests.accept(questId, npcId)) {
+      this.ui.refreshPanel();
+      this.saveSoon();
+    }
+  }
+
   healAtNpc(npcId: string): void {
     const p = this.player;
     if (!p) return;
@@ -1451,16 +1471,8 @@ export class Game {
     const out: LabelEntry[] = [];
     if (this.state !== 'playing' || !this.player) return out;
     const p = this.player;
-    const questViews = this.quests.views();
 
     for (const n of this.npcs) {
-      let badge: string | undefined;
-      for (const v of questViews) {
-        for (let i = 0; i < v.def.objectives.length; i++) {
-          const o = v.def.objectives[i];
-          if (!v.done[i] && o.kind === 'talk' && o.match === n.def.id) badge = '!';
-        }
-      }
       out.push({
         id: `npc_${n.def.id}`,
         x: n.pos.x,
@@ -1468,7 +1480,7 @@ export class Game {
         y: 2.55,
         text: n.def.name,
         cls: `label-npc${n.def.role === 'quest' ? ' npc-quest' : ''}`,
-        badge,
+        badge: this.quests.badgeForNpc(n.def.id),
         onClick: () => this.onLabelClickNpc(n.def.id),
       });
     }

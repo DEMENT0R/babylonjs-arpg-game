@@ -7,6 +7,7 @@ import { xpToNext } from '../game/stats';
 import { DIFFICULTIES } from '../content/difficulties';
 import { SKILLS, skillsForClass } from '../content/skills';
 import { GAME_INFO } from '../content/changelog';
+import { NPC_MAP } from '../content/npcs';
 import { iconSvg } from '../content/icons';
 import { loadSave } from '../core/save';
 import { drawZoneMap } from './minimap';
@@ -496,17 +497,24 @@ export class UI {
     if (!tracker) return;
     const game = this.game;
     const views = game.char ? game.quests.views() : [];
+    const available = game.char ? game.quests.available() : [];
     const doneCount = game.char ? game.char.quests.completed.length : 0;
-    const sig = JSON.stringify(views.map((v) => [v.def.id, v.progress])) + `|${doneCount}`;
+    const sig = JSON.stringify(views.map((v) => [v.def.id, v.progress, v.ready])) + `|${doneCount}|${available.map((q) => q.id).join(',')}`;
     if (sig === this.questSig) return;
     this.questSig = sig;
     if (views.length === 0) {
-      tracker.innerHTML = `<div class="tracker-empty">Все задания выполнены. ${doneCount ? 'Разломы ждут новых героев.' : ''}</div>`;
+      if (available.length > 0) {
+        const giver = NPC_MAP[available[0].giver];
+        tracker.innerHTML = `<div class="tracker-empty">Доступно задание: ${giver ? giver.name : 'NPC'} ждёт в Ковчеге.</div>`;
+      } else {
+        tracker.innerHTML = `<div class="tracker-empty">Все задания выполнены. ${doneCount ? 'Разломы ждут новых героев.' : ''}</div>`;
+      }
       return;
     }
     tracker.innerHTML = views
       .slice(0, 2)
       .map((v) => {
+        const giver = NPC_MAP[v.def.giver];
         const objs = v.def.objectives
           .map((o, i) => {
             const cur = Math.min(o.target, v.progress[i] ?? 0);
@@ -515,7 +523,8 @@ export class UI {
             return `<div class="obj ${done ? 'done' : ''}"><span class="obj-mark">${done ? '✓' : '◆'}</span><span>${o.text}${count}</span></div>`;
           })
           .join('');
-        return `<div class="quest-card"><div class="quest-title">${v.def.title}</div>${objs}</div>`;
+        const ready = v.ready ? `<div class="quest-ready">Готово к сдаче${giver ? ` — ${giver.name}` : ''}</div>` : '';
+        return `<div class="quest-card${v.ready ? ' ready' : ''}"><div class="quest-title">${v.def.title}</div>${objs}${ready}</div>`;
       })
       .join('');
   }

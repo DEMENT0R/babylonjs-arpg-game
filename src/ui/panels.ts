@@ -697,15 +697,19 @@ function mountQuests(ui: UI, host: HTMLElement): void {
               return `<div class="obj ${v.done[i] ? 'done' : ''}"><span class="obj-mark">${v.done[i] ? '✓' : '◆'}</span><span>${o.text}${o.target > 1 || !v.done[i] ? ` <span class="obj-count">${cur}/${o.target}</span>` : ''}</span></div>`;
             })
             .join('');
-          return `<div class="quest-entry">
+          const ready = v.ready
+            ? `<div class="quest-ready">Готово к сдаче: ${giver ? giver.name : 'квестодатель'} ждёт в Ковчеге.</div>`
+            : '';
+          return `<div class="quest-entry${v.ready ? ' ready' : ''}">
             <div class="quest-entry-head"><div class="quest-entry-title">${v.def.title}</div><div class="quest-giver">${giver ? giver.name : ''}</div></div>
             <p class="quest-summary">${v.def.summary}</p>
             <div class="quest-objs">${objs}</div>
+            ${ready}
             <div class="quest-rewards">${rewardsLine(v.def.rewards)}</div>
           </div>`;
         })
         .join('')
-    : `<div class="empty-note">Активных заданий нет. Поговорите с координатором Маррой в Ковчеге.</div>`;
+    : `<div class="empty-note">Активных заданий нет. Поговорите с координатором Маррой в Ковчеге, чтобы взять задание.</div>`;
   const completedDefs = char.quests.completed.map((id) => QUEST_MAP[id]).filter(Boolean);
   const completed = completedDefs.length
     ? completedDefs
@@ -993,7 +997,11 @@ function mountDialogue(ui: UI, host: HTMLElement): void {
   const npc = npcId ? NPC_MAP[npcId] : undefined;
   const char = game.char;
   if (!npc || !char) return;
+  const rarityLabel = (r: string) => RARITY_INFO[r as keyof typeof RARITY_INFO]?.label ?? r;
+  const rewardsLine = (rewards: { xp: number; gold: number; item?: string }) =>
+    `Награда: ${rewards.xp} опыта · ${rewards.gold} золота${rewards.item ? ` · предмет (${rarityLabel(rewards.item)})` : ''}`;
   const views = game.quests.views().filter((v) => v.def.giver === npc.id);
+  const available = game.quests.available(npc.id);
   let textHtml = `<p class="dlg-greet">«${npc.greet[0]}»</p>`;
   for (const v of views) {
     const objs = v.def.objectives
@@ -1002,15 +1010,28 @@ function mountDialogue(ui: UI, host: HTMLElement): void {
         return `<div class="obj ${v.done[i] ? 'done' : ''}"><span class="obj-mark">${v.done[i] ? '✓' : '◆'}</span><span>${o.text}${o.target > 1 || !v.done[i] ? ` <span class="obj-count">${cur}/${o.target}</span>` : ''}</span></div>`;
       })
       .join('');
-    textHtml += `<div class="dlg-quest">
+    const status = v.ready
+      ? `<div class="dlg-quest-status">Все цели выполнены — задание готово к сдаче.</div>
+        <div class="dlg-quest-actions"><button class="btn primary" data-quest-turnin="${v.def.id}">${iconSvg('quest')} Сдать задание</button></div>`
+      : `<div class="dlg-quest-hint">${v.def.progressLine}</div>`;
+    textHtml += `<div class="dlg-quest${v.ready ? ' ready' : ''}">
       <div class="dlg-quest-title">${v.def.title}</div>
       <p>${v.def.intro}</p>
       <p class="muted">${v.def.summary}</p>
       <div class="quest-objs">${objs}</div>
-      <div class="dlg-quest-hint">${v.def.progressLine}</div>
+      ${status}
     </div>`;
   }
-  if (npc.role === 'quest' && views.length === 0) {
+  for (const q of available) {
+    textHtml += `<div class="dlg-quest available">
+      <div class="dlg-quest-title">${q.title}</div>
+      <p>${q.intro}</p>
+      <p class="muted">${q.summary}</p>
+      <div class="quest-rewards">${rewardsLine(q.rewards)}</div>
+      <div class="dlg-quest-actions"><button class="btn primary" data-quest-accept="${q.id}">${iconSvg('quest')} Взять задание</button></div>
+    </div>`;
+  }
+  if (npc.role === 'quest' && views.length === 0 && available.length === 0) {
     const done = char.quests.completed.length;
     textHtml += `<p>${done >= QUESTS.length ? 'Ты прошёл весь путь, охотник. Но Разломы будут возвращаться — испытай себя на новых глубинах и в Торменте.' : 'Сейчас новых поручений нет. Возвращайся позже.'}</p>`;
   }
@@ -1036,6 +1057,12 @@ function mountDialogue(ui: UI, host: HTMLElement): void {
       if (a === 'close') game.closePanel();
       else if (a === 'trade' || a === 'heal' || a === 'stash') game.dialogueAction(a);
     });
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-quest-turnin]').forEach((b) => {
+    b.addEventListener('click', () => game.turnInQuest(b.dataset.questTurnin ?? ''));
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-quest-accept]').forEach((b) => {
+    b.addEventListener('click', () => game.acceptQuest(b.dataset.questAccept ?? ''));
   });
 }
 

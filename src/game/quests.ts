@@ -1,6 +1,7 @@
 import type { Game } from './game';
 import type { Enemy } from './enemy';
 import { FIRST_QUEST_ID, QUESTS, QUEST_MAP, type QuestDef, type QuestObjectiveDef } from '../content/quests';
+import { NPC_MAP } from '../content/npcs';
 import { rollItem } from '../content/items';
 import { getDifficulty } from '../content/difficulties';
 
@@ -8,13 +9,13 @@ export interface ActiveQuestView {
   def: QuestDef;
   progress: number[];
   done: boolean[];
+  ready: boolean;
 }
 
-// Квесты: цепочка заданий, отслеживание целей по событиям, автоматические
-// награды и запуск следующих заданий. Новые квесты добавляются в content/quests.ts.
+// Квесты: цепочка заданий, отслеживание целей по событиям, выдача и сдача
+// у NPC-квестодателя. Новые квесты добавляются в content/quests.ts.
 export class QuestSystem {
   private readonly game: Game;
-  private lastXpToast = -10;
 
   constructor(game: Game) {
     this.game = game;
@@ -41,6 +42,10 @@ export class QuestSystem {
     return this.game.char ? this.game.char.quests.completed : [];
   }
 
+  private allDone(def: QuestDef, progress: number[]): boolean {
+    return def.objectives.every((o, i) => (progress[i] ?? 0) >= o.target);
+  }
+
   start(questId: string): void {
     const char = this.game.char;
     const def = QUEST_MAP[questId];
@@ -59,17 +64,64 @@ export class QuestSystem {
       const def = QUEST_MAP[id];
       if (!def) continue;
       const progress = this.active[id];
-      out.push({
-        def,
-        progress,
-        done: def.objectives.map((o, i) => (progress[i] ?? 0) >= o.target),
-      });
+      const done = def.objectives.map((o, i) => (progress[i] ?? 0) >= o.target);
+      out.push({ def, progress, done, ready: done.every(Boolean) });
     }
     return out;
   }
 
+  /** Задания, которые этот NPC готов выдать прямо сейчас. */
+  available(npcId?: string): QuestDef[] {
+    const active = this.active;
+    const completed = this.completed;
+    return QUESTS.filter(
+      (q) =>
+        (!npcId || q.giver === npcId) &&
+        !active[q.id] &&
+        !completed.includes(q.id) &&
+        (!q.requires || completed.includes(q.requires)),
+    );
+  }
+
+  /** Маркер над NPC: «?» — можно сдать задание, «!» — доступно новое или ждёт разговора. */
+  badgeForNpc(npcId: string): '?' | '!' | undefined {
+    let talkPending = false;
+    for (const id of Object.keys(this.active)) {
+      const def = QUEST_MAP[id];
+      if (!def || def.giver !== npcId) continue;
+      const progress = this.active[id];
+      if (this.allDone(def, progress)) return '?';
+      for (let i = 0; i < def.objectives.length; i++) {
+        const o = def.objectives[i];
+        if ((progress[i] ?? 0) < o.target && o.kind === 'talk' && o.match === npcId) talkPending = true;
+      }
+    }
+    if (talkPending || this.available(npcId).length > 0) return '!';
+    return undefined;
+  }
+
   isCompleted(id: string): boolean {
     return this.completed.includes(id);
+  }
+
+  /** Сдать готовое задание NPC-квестодателю. */
+  turnIn(questId: string, npcId: string): boolean {
+    const def = QUEST_MAP[questId];
+    const progress = this.active[questId];
+    if (!def || !progress || def.giver !== npcId) return false;
+    if (!this.allDone(def, progress)) return false;
+    this.complete(def);
+    return true;
+  }
+
+  /** Взять доступное задание у NPC-квестодателя. */
+  accept(questId: string, npcId: string): boolean {
+    const def = QUEST_MAP[questId];
+    if (!def || def.giver !== npcId) return false;
+    if (this.active[questId] || this.completed.includes(questId)) return false;
+    if (def.requires && !this.completed.includes(def.requires)) return false;
+    this.start(questId);
+    return true;
   }
 
   private advance(def: QuestDef, objIndex: number, amount = 1): void {
@@ -78,15 +130,16 @@ export class QuestSystem {
     const obj = def.objectives[objIndex];
     if (!obj) return;
     const before = cur[objIndex] ?? 0;
-    if (before < obj.target) cur[objIndex] = Math.min(obj.target, before + amount);
-    const stillActive = def.id in this.active;
-    if (stillActive && def.objectives.every((o, i) => (cur[i] ?? 0) >= o.target)) {
-      this.complete(def);
-    } else {
-      this.game.audio.play('questProgress');
-      this.game.ui.refreshQuests();
-      this.game.ui.refreshQuestLog();
+    if (before >= obj.target) return;
+    cur[objIndex] = Math.min(obj.target, before + amount);
+    const nowReady = this.allDone(def, cur);
+    this.game.audio.play('questProgress');
+    if (nowReady) {
+      const giver = NPC_MAP[def.giver];
+      this.game.toast(`Задание готово к сдаче: ${def.title}${giver ? ` — ${giver.name}` : ''}`, 'quest');
     }
+    this.game.ui.refreshQuests();
+    this.game.ui.refreshQuestLog();
   }
 
   private objectiveMatches(obj: QuestObjectiveDef, kind: QuestObjectiveDef['kind'], data: { enemy?: Enemy; depth?: number; npcId?: string }): boolean {
@@ -177,10 +230,6 @@ export class QuestSystem {
     if (rewards.item) rewardBits.push(`награда: ${itemName}`);
     this.game.toast(`Награда: ${rewardBits.join(' · ')}`, 'good');
     this.game.onGoldOrInventoryChanged();
-
-    // Запуск следующих заданий цепочки.
-    const next = QUESTS.filter((q) => q.requires === def.id && !char.quests.completed.includes(q.id) && !char.quests.active[q.id]);
-    for (const q of next) this.start(q.id);
 
     this.game.ui.refreshQuests();
     this.game.ui.refreshQuestLog();
