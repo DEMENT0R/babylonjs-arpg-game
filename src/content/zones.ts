@@ -180,9 +180,9 @@ export const HUB_LAYOUT: HubLayout = {
   height: 26,
   rooms: [
     { x1: 8, z1: 7, x2: 25, z2: 18 },
-    { x1: 10, z1: 4, x2: 14, z2: 7 },
-    { x1: 19, z1: 4, x2: 23, z2: 7 },
-    { x1: 14, z1: 18, x2: 18, z2: 22 },
+    { x1: 10, z1: 4, x2: 14, z2: 6 },
+    { x1: 19, z1: 4, x2: 23, z2: 6 },
+    { x1: 14, z1: 19, x2: 18, z2: 22 },
   ],
   playerSpawn: { x: 16, z: 13 },
   portal: { x: 16, z: 20 },

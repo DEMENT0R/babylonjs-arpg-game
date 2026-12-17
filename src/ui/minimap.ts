@@ -1,5 +1,6 @@
 import type { Game } from '../game/game';
 import { CELL_SIZE } from '../content/zones';
+import { roomWallEdges } from '../engine/zoneGen';
 import { RARITY_INFO } from '../content/items';
 
 function hexA(hex: string, a: number): string {
@@ -53,21 +54,32 @@ export function drawZoneMap(canvas: HTMLCanvasElement, game: Game, mode: 'minima
       const x = ox + cx * cellPx;
       const y = oy + (nav.h - 1 - cz) * cellPx;
       if (mode === 'minimap' && (x < -cellPx || y < -cellPx || x > W || y > H)) continue;
-      ctx.fillStyle = cz % 2 === 0 && cx % 2 === 0 ? hexA(theme.floorColors[2], 0.62) : hexA(theme.floorColors[2], 0.48);
+      ctx.fillStyle = (cx + cz) % 2 === 0 ? hexA(theme.floorColors[2], 0.62) : hexA(theme.floorColors[2], 0.48);
       ctx.fillRect(x, y, cellPx + 0.5, cellPx + 0.5);
     }
   }
-  // Неоновые акценты комнат.
-  ctx.strokeStyle = hexA(accent, 0.32);
-  ctx.lineWidth = mode === 'full' ? 1.2 : 1;
-  for (const room of zone.rooms) {
-    const x = ox + room.x1 * cellPx;
-    const y = oy + (nav.h - 1 - room.z2) * cellPx;
-    const w = (room.x2 - room.x1 + 1) * cellPx;
-    const h = (room.z2 - room.z1 + 1) * cellPx;
-    if (mode === 'minimap' && (x + w < 0 || y + h < 0 || x > W || y > H)) continue;
-    ctx.strokeRect(x + 0.5, y + 0.5, w, h);
+  // Контуры стен комнат: только границы с недоступной областью, без пересечений и линий поперёк проёмов.
+  ctx.strokeStyle = hexA(accent, mode === 'full' ? 0.5 : 0.42);
+  ctx.lineWidth = mode === 'full' ? 1.4 : 1.1;
+  ctx.beginPath();
+  for (const e of roomWallEdges(zone)) {
+    if (e.horizontal) {
+      const x = ox + e.x * cellPx;
+      const y = oy + (nav.h - e.z) * cellPx;
+      const len = e.len * cellPx;
+      if (mode === 'minimap' && (x + len < 0 || x > W || y < 0 || y > H)) continue;
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + len, y);
+    } else {
+      const x = ox + e.x * cellPx;
+      const y = oy + (nav.h - (e.z + e.len)) * cellPx;
+      const len = e.len * cellPx;
+      if (mode === 'minimap' && (x < 0 || x > W || y + len < 0 || y > H)) continue;
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + len);
+    }
   }
+  ctx.stroke();
 
   const dot = (wx: number, wz: number, color: string, r: number, shape: 'circle' | 'diamond' | 'ring' = 'circle') => {
     const p = toPx(wx, wz);

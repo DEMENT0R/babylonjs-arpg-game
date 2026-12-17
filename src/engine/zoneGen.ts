@@ -211,6 +211,78 @@ function generateProps(
   return props;
 }
 
+export interface RoomWallEdge {
+  horizontal: boolean;
+  /** Координата начала ребра в клетках по x (для горизонтального) или по z (для вертикального). */
+  x: number;
+  z: number;
+  len: number;
+  /** Направление внутрь комнаты по нормали (±1). */
+  inward: number;
+  room: number;
+}
+
+/**
+ * Рёбра стен комнат (в клетках): границы объединения комнат, обращённые к неигровому
+ * пространству. Проёмы в коридоры и общие границы смежных комнат не рисуются,
+ * поэтому контуры комнат не пересекаются и не перекрывают проходы.
+ */
+export function roomWallEdges(zone: GenZone): RoomWallEdge[] {
+  const nav = zone.nav;
+  const w = zone.gridW;
+  const h = zone.gridH;
+  const roomOf = new Int16Array(w * h).fill(-1);
+  zone.rooms.forEach((r, idx) => {
+    for (let z = Math.max(0, r.z1); z <= Math.min(h - 1, r.z2); z++) {
+      for (let x = Math.max(0, r.x1); x <= Math.min(w - 1, r.x2); x++) roomOf[z * w + x] = idx;
+    }
+  });
+  const isRoom = (x: number, z: number) => x >= 0 && z >= 0 && x < w && z < h && roomOf[z * w + x] >= 0;
+  const lines = new Map<string, number[]>();
+  const add = (key: string, start: number) => {
+    let list = lines.get(key);
+    if (!list) {
+      list = [];
+      lines.set(key, list);
+    }
+    list.push(start);
+  };
+  for (let z = 0; z < h; z++) {
+    for (let x = 0; x < w; x++) {
+      const room = roomOf[z * w + x];
+      if (room < 0) continue;
+      if (!isRoom(x + 1, z) && !nav.isWalk(x + 1, z)) add(`v:${x + 1}:${room}:-1`, z);
+      if (!isRoom(x - 1, z) && !nav.isWalk(x - 1, z)) add(`v:${x}:${room}:1`, z);
+      if (!isRoom(x, z + 1) && !nav.isWalk(x, z + 1)) add(`h:${z + 1}:${room}:-1`, x);
+      if (!isRoom(x, z - 1) && !nav.isWalk(x, z - 1)) add(`h:${z}:${room}:1`, x);
+    }
+  }
+  const out: RoomWallEdge[] = [];
+  for (const [key, starts] of lines) {
+    starts.sort((a, b) => a - b);
+    const [axis, posStr, roomStr, inwardStr] = key.split(':');
+    const pos = Number(posStr);
+    const room = Number(roomStr);
+    const inward = Number(inwardStr);
+    let start = starts[0];
+    let prev = starts[0];
+    for (let i = 1; i <= starts.length; i++) {
+      if (i < starts.length && starts[i] === prev + 1) {
+        prev = starts[i];
+        continue;
+      }
+      const len = prev - start + 1;
+      if (axis === 'v') out.push({ horizontal: false, x: pos, z: start, len, inward, room });
+      else out.push({ horizontal: true, x: start, z: pos, len, inward, room });
+      if (i < starts.length) {
+        start = starts[i];
+        prev = starts[i];
+      }
+    }
+  }
+  return out;
+}
+
 export function generateHub(themeOverride?: ZoneTheme): GenZone {
   const nav = new NavGrid(HUB_LAYOUT.width, HUB_LAYOUT.height, CELL_SIZE);
   for (const r of HUB_LAYOUT.rooms) carveRoom(nav, r.x1, r.z1, r.x2, r.z2);

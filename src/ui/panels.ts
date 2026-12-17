@@ -745,7 +745,7 @@ function mountMap(ui: UI, host: HTMLElement): void {
       <div class="legend-item"><i style="background:${portalRift}"></i>Портал Разлома</div>
       <div class="legend-item"><i style="background:${portalExit}"></i>Выход</div>
       <div class="legend-item"><i style="background:#ff8a2a"></i>Редкий лут</div>
-      <div class="legend-note">Карта показывает всю зону. Неисследованных областей в Разломе нет — но враги видны только после появления.</div>
+      <div class="legend-note">Карта показывает всю зону. Контуры комнат идут по стенам, тёмные области за ними недоступны; враги и элита отмечены на карте.</div>
     </div>
   </div>`;
   host.innerHTML = panelShell(ui, 'map', 'Карта', `${zone.name} — ${subtitle}`, body, 'M или Esc — закрыть');

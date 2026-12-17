@@ -324,6 +324,8 @@ export class ZoneView {
     mat.emissiveColor = new Color3(0.82, 0.82, 0.82);
     mat.specularColor = new Color3(0.28, 0.3, 0.38);
     mat.specularPower = 52;
+    // Альфа-тест по текстуре пола: непроходимые клетки прозрачны, под ними видна бездна.
+    mat.alphaCutOff = 0.5;
     const bump = createBumpTexture(this.scene, `ground_bump_${zone.seed}`);
     bump.uScale = zone.gridW * 0.9;
     bump.vScale = zone.gridH * 0.9;

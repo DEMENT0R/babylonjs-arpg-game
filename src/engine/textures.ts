@@ -7,6 +7,7 @@ import {
   Texture,
 } from '@babylonjs/core';
 import type { GenZone, GenRoom } from './zoneGen';
+import { roomWallEdges } from './zoneGen';
 import type { ZoneTheme } from '../content/zones';
 
 type Ctx2D = CanvasRenderingContext2D;
@@ -315,13 +316,6 @@ function drawGroundMotifs(
     ctx.rect(rx + 4, rz + 4, rw - 8, rh - 8);
     ctx.clip();
 
-    // Разметка/бордюр у стен.
-    ctx.strokeStyle = hexToRgba(theme.floorColors[2], 0.55);
-    ctx.lineWidth = Math.max(2, px * 0.12);
-    ctx.setLineDash([px * 0.9, px * 0.55]);
-    ctx.strokeRect(rx + px * 0.55, rz + pz * 0.55, rw - px * 1.1, rh - pz * 1.1);
-    ctx.setLineDash([]);
-
     // Тёмные масляные пятна / мох / копоть.
     for (let k = 0; k < 5; k++) {
       const s = rngA(seedBase + k * 13);
@@ -518,16 +512,49 @@ function drawGroundMotifs(
       em.restore();
     }
     ctx.restore();
-
-    // ── Emissive: неоновая кромка комнаты ──
-    em.save();
-    em.strokeStyle = hexToRgba(col, 0.26);
-    em.lineWidth = Math.max(2, px * 0.055);
-    em.shadowColor = col;
-    em.shadowBlur = 7;
-    em.strokeRect(rx + px * 0.22, rz + pz * 0.22, rw - px * 0.44, rh - pz * 0.44);
-    em.restore();
   }
+
+  // Кромка комнат по стенам (без линий поперёк проёмов и пересечений смежных комнат).
+  const edges = roomWallEdges(zone);
+  ctx.save();
+  ctx.strokeStyle = hexToRgba(theme.floorColors[2], 0.55);
+  ctx.lineWidth = Math.max(2, px * 0.12);
+  ctx.setLineDash([px * 0.9, px * 0.55]);
+  ctx.beginPath();
+  for (const e of edges) {
+    if (e.horizontal) {
+      const y = (e.z + e.inward * 0.16) * pz;
+      ctx.moveTo(e.x * px, y);
+      ctx.lineTo((e.x + e.len) * px, y);
+    } else {
+      const x = (e.x + e.inward * 0.16) * px;
+      ctx.moveTo(x, e.z * pz);
+      ctx.lineTo(x, (e.z + e.len) * pz);
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  em.save();
+  em.lineWidth = Math.max(2, px * 0.055);
+  em.shadowBlur = 7;
+  for (const e of edges) {
+    const col = accent[e.room % accent.length];
+    em.strokeStyle = hexToRgba(col, 0.3);
+    em.shadowColor = col;
+    em.beginPath();
+    if (e.horizontal) {
+      const y = (e.z + e.inward * 0.1) * pz;
+      em.moveTo(e.x * px, y);
+      em.lineTo((e.x + e.len) * px, y);
+    } else {
+      const x = (e.x + e.inward * 0.1) * px;
+      em.moveTo(x, e.z * pz);
+      em.lineTo(x, (e.z + e.len) * pz);
+    }
+    em.stroke();
+  }
+  em.restore();
 }
 
 export function createGroundTextures(scene: Scene, zone: GenZone, theme: ZoneTheme): GroundTextures {
@@ -540,8 +567,7 @@ export function createGroundTextures(scene: Scene, zone: GenZone, theme: ZoneThe
   const px = cw / zone.gridW;
   const pz = ch / zone.gridH;
 
-  ctx.fillStyle = '#07080d';
-  ctx.fillRect(0, 0, cw, ch);
+  ctx.clearRect(0, 0, cw, ch);
   em.fillStyle = '#000000';
   em.fillRect(0, 0, cw, ch);
 
@@ -549,13 +575,14 @@ export function createGroundTextures(scene: Scene, zone: GenZone, theme: ZoneThe
   const accent = theme.accentColors;
 
   // Базовая плитка пола по клеткам (4×4 подплитки на клетку для детализации).
+  // Непроходимые клетки остаются прозрачными — там видна бездна под уровнем.
   const [f0, f1, fline] = theme.floorColors;
   for (let z = 0; z < zone.gridH; z++) {
     for (let x = 0; x < zone.gridW; x++) {
-      const walkable = zone.nav.isWalk(x, z);
+      if (!zone.nav.isWalk(x, z)) continue;
       const n = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
       const v = n - Math.floor(n);
-      const base = walkable ? (v > 0.5 ? f0 : f1) : '#090b12';
+      const base = v > 0.5 ? f0 : f1;
       for (let sy = 0; sy < 4; sy++) {
         for (let sx = 0; sx < 4; sx++) {
           const h = Math.sin((x * 4 + sx) * 37.719 + (z * 4 + sy) * 11.135) * 24634.6345;
@@ -564,25 +591,26 @@ export function createGroundTextures(scene: Scene, zone: GenZone, theme: ZoneThe
           const pz0 = Math.floor((z + sy * 0.25) * pz);
           const px1 = Math.ceil((x + (sx + 1) * 0.25) * px);
           const pz1 = Math.ceil((z + (sy + 1) * 0.25) * pz);
-          ctx.fillStyle = shade(base, (hv - 0.5) * (walkable ? 12 : 7));
-          ctx.fillRect(px0, pz0, px1 - px0 + 1, pz1 - pz0 + 1);
-          ctx.strokeStyle = hexToRgba(fline, walkable ? 0.07 + hv * 0.08 : 0.04);
+          ctx.fillStyle = shade(base, (hv - 0.5) * 12);
+          ctx.fillRect(px0, pz0, px1 - px0, pz1 - pz0);
+          ctx.strokeStyle = hexToRgba(fline, 0.07 + hv * 0.08);
           ctx.lineWidth = 1;
-          ctx.strokeRect(px0 + 0.5, pz0 + 0.5, px1 - px0, pz1 - pz0);
+          ctx.strokeRect(px0 + 0.5, pz0 + 0.5, px1 - px0 - 1, pz1 - pz0 - 1);
         }
       }
-      ctx.strokeStyle = hexToRgba(fline, walkable ? 0.26 : 0.09);
+      ctx.strokeStyle = hexToRgba(fline, 0.26);
       ctx.lineWidth = 1;
-      ctx.strokeRect(Math.floor(x * px) + 0.5, Math.floor(z * pz) + 0.5, Math.ceil(px), Math.ceil(pz));
+      ctx.strokeRect(Math.floor(x * px) + 0.5, Math.floor(z * pz) + 0.5, Math.ceil(px) - 1, Math.ceil(pz) - 1);
     }
   }
 
   drawGroundMotifs(ctx, em, zone, theme, px, pz);
 
-  // Пятна грязи/шума поверх diffuse.
+  // Пятна грязи/шума поверх diffuse (только на полу, не на прозрачной бездне).
   for (let i = 0; i < 1400; i++) {
     const x = Math.random() * cw;
     const y = Math.random() * ch;
+    if (!zone.nav.isWalk(Math.floor(x / px), Math.floor(y / pz))) continue;
     ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.07)';
     ctx.fillRect(x, y, 2 + Math.random() * 6, 1 + Math.random() * 3);
   }
@@ -595,6 +623,7 @@ export function createGroundTextures(scene: Scene, zone: GenZone, theme: ZoneThe
   em.restore();
 
   const diffuse = new DynamicTexture(`ground_${zone.seed}`, diffuseCanvas.canvas, scene, true, Texture.TRILINEAR_SAMPLINGMODE);
+  diffuse.hasAlpha = true;
   diffuse.anisotropicFilteringLevel = 8;
   diffuse.update();
   const emissive = new DynamicTexture(`ground_em_${zone.seed}`, emissiveCanvas.canvas, scene, true, Texture.TRILINEAR_SAMPLINGMODE);
