@@ -47,6 +47,12 @@ class MinHeap {
   }
 }
 
+const PATH_CLEARANCE = 0.45;
+
+export type NavObstacle =
+  | { kind: 'circle'; x: number; z: number; r: number }
+  | { kind: 'box'; x: number; z: number; hw: number; hd: number; rot: number };
+
 // Сеточная навигация: проходимость по клеткам, скольжение круга по стенам,
 // A* с 8 направлениями и сглаживанием пути по прямой видимости.
 export class NavGrid {
@@ -54,12 +60,15 @@ export class NavGrid {
   readonly h: number;
   readonly cell: number;
   readonly walk: Uint8Array;
+  readonly obstacles: NavObstacle[] = [];
+  private readonly blocked: Uint8Array;
 
   constructor(w: number, h: number, cell: number) {
     this.w = w;
     this.h = h;
     this.cell = cell;
     this.walk = new Uint8Array(w * h);
+    this.blocked = new Uint8Array(w * h);
   }
 
   idx(cx: number, cz: number): number {
@@ -76,6 +85,46 @@ export class NavGrid {
 
   setWalk(cx: number, cz: number, v: boolean): void {
     if (this.inBounds(cx, cz)) this.walk[cz * this.w + cx] = v ? 1 : 0;
+  }
+
+  addObstacle(o: NavObstacle): void {
+    this.obstacles.push(o);
+    // Кэшируем клетки, недоступные для центров агентов при поиске пути.
+    const bound = (o.kind === 'circle' ? o.r : Math.hypot(o.hw, o.hd)) + PATH_CLEARANCE;
+    const minX = Math.floor((o.x - bound) / this.cell);
+    const maxX = Math.floor((o.x + bound) / this.cell);
+    const minZ = Math.floor((o.z - bound) / this.cell);
+    const maxZ = Math.floor((o.z + bound) / this.cell);
+    for (let cz = minZ; cz <= maxZ; cz++) {
+      for (let cx = minX; cx <= maxX; cx++) {
+        if (!this.inBounds(cx, cz)) continue;
+        const px = (cx + 0.5) * this.cell;
+        const pz = (cz + 0.5) * this.cell;
+        if (this.hitsObstacle(px, pz, PATH_CLEARANCE, o)) this.blocked[this.idx(cx, cz)] = 1;
+      }
+    }
+  }
+
+  private hitsObstacle(x: number, z: number, r: number, o: NavObstacle): boolean {
+    if (o.kind === 'circle') {
+      const rr = o.r + r;
+      const dx = o.x - x;
+      const dz = o.z - z;
+      return dx * dx + dz * dz < rr * rr - 1e-6;
+    }
+    const dx = x - o.x;
+    const dz = z - o.z;
+    const c = Math.cos(o.rot);
+    const s = Math.sin(o.rot);
+    const lx = dx * c - dz * s;
+    const lz = dx * s + dz * c;
+    const nx = Math.max(-o.hw, Math.min(o.hw, lx));
+    const nz = Math.max(-o.hd, Math.min(o.hd, lz));
+    const ex = lx - nx;
+    const ez = lz - nz;
+    const d2 = ex * ex + ez * ez;
+    if (d2 < 1e-9) return true;
+    return d2 < r * r - 1e-6;
   }
 
   worldToCell(x: number, z: number): { cx: number; cz: number } {
@@ -110,7 +159,14 @@ export class NavGrid {
         if (dx * dx + dz * dz < r * r - 1e-6) return true;
       }
     }
+    for (const o of this.obstacles) {
+      if (this.hitsObstacle(x, z, r, o)) return true;
+    }
     return false;
+  }
+
+  private cellFree(cx: number, cz: number): boolean {
+    return this.isWalk(cx, cz) && this.blocked[this.idx(cx, cz)] === 0;
   }
 
   moveCircle(pos: Vec2, dx: number, dz: number, r: number): Vec2 {
@@ -153,7 +209,7 @@ export class NavGrid {
           if (Math.max(Math.abs(dx), Math.abs(dz)) !== rad) continue;
           const nx = cx + dx;
           const nz = cz + dz;
-          if (!this.isWalk(nx, nz)) continue;
+          if (!this.cellFree(nx, nz)) continue;
           const p = this.cellCenter(nx, nz);
           const d = (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z);
           if (d < bestD) {
@@ -170,7 +226,7 @@ export class NavGrid {
   findPath(from: Vec2, to: Vec2): Vec2[] {
     const c = this.cell;
     let t = this.worldToCell(to.x, to.z);
-    if (!this.isWalk(t.cx, t.cz)) {
+    if (!this.cellFree(t.cx, t.cz)) {
       const nw = this.nearestWalkableWorld(to.x, to.z);
       if (!nw) return [];
       to = nw;
@@ -179,7 +235,7 @@ export class NavGrid {
     if (this.lineOfSight(from, to, 0.45)) return [to];
 
     let s = this.worldToCell(from.x, from.z);
-    if (!this.isWalk(s.cx, s.cz)) {
+    if (!this.cellFree(s.cx, s.cz)) {
       const nw = this.nearestWalkableWorld(from.x, from.z);
       if (!nw) return [];
       s = this.worldToCell(nw.x, nw.z);
@@ -222,8 +278,8 @@ export class NavGrid {
       for (const [dx, dz, cost] of dirs) {
         const nx = cx + dx;
         const nz = cz + dz;
-        if (!this.isWalk(nx, nz)) continue;
-        if (dx !== 0 && dz !== 0 && (!this.isWalk(cx + dx, cz) || !this.isWalk(cx, cz + dz))) continue;
+        if (!this.cellFree(nx, nz)) continue;
+        if (dx !== 0 && dz !== 0 && (!this.cellFree(cx + dx, cz) || !this.cellFree(cx, cz + dz))) continue;
         const nIdx = this.idx(nx, nz);
         if (closed[nIdx]) continue;
         const ng = g[node.idx] + cost;

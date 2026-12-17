@@ -1,4 +1,4 @@
-import { NavGrid } from './nav';
+import { NavGrid, type NavObstacle } from './nav';
 import { Rng, makeSeed } from '../core/rng';
 import { CELL_SIZE, HUB_LAYOUT, THEMES, themeForDepth, type PropKind, type ThemeId, type ZoneTheme } from '../content/zones';
 import { NPCS } from '../content/npcs';
@@ -96,45 +96,114 @@ function isEdgeCell(nav: NavGrid, cx: number, cz: number): boolean {
   return !nav.isWalk(cx + 1, cz) || !nav.isWalk(cx - 1, cz) || !nav.isWalk(cx, cz + 1) || !nav.isWalk(cx, cz - 1);
 }
 
+interface PropFootprint {
+  obstacle: NavObstacle;
+  radius: number;
+}
+
+/** Коллизия пропа в мировых координатах; совпадает с его визуальным силуэтом. */
+function propFootprint(kind: PropKind, x: number, z: number, rotY: number): PropFootprint {
+  const circle = (r: number): PropFootprint => ({ obstacle: { kind: 'circle', x, z, r }, radius: r });
+  const box = (hw: number, hd: number): PropFootprint => ({
+    obstacle: { kind: 'box', x, z, hw, hd, rot: rotY },
+    radius: Math.hypot(hw, hd),
+  });
+  switch (kind) {
+    case 'car':
+      return box(1.08, 2.02);
+    case 'streetlight':
+      return circle(0.3);
+    case 'sign':
+      return box(1.25, 0.35);
+    case 'crate':
+      return circle(0.7);
+    case 'barrel':
+      return circle(0.45);
+    case 'dumpster':
+      return box(1.0, 0.68);
+    case 'pillar':
+      return circle(0.62);
+    case 'obelisk':
+      return circle(0.72);
+    case 'server':
+      return box(0.55, 0.46);
+    case 'vending':
+      return box(0.58, 0.47);
+    case 'barrier':
+      return box(0.98, 0.4);
+    case 'statue':
+      return circle(0.85);
+    case 'pipes':
+      return box(1.35, 0.3);
+  }
+}
+
+/** Проверяет, что силуэт пропа целиком лежит на полу и не задевает стены/другие пропы. */
+function footprintFits(nav: NavGrid, o: NavObstacle): boolean {
+  if (o.kind === 'circle') return !nav.circleBlocked(o.x, o.z, o.r + 0.06);
+  const c = Math.cos(o.rot);
+  const s = Math.sin(o.rot);
+  for (let ix = 0; ix <= 4; ix++) {
+    for (let iz = 0; iz <= 4; iz++) {
+      const lx = (ix / 4 * 2 - 1) * o.hw;
+      const lz = (iz / 4 * 2 - 1) * o.hd;
+      const wx = o.x + lx * c + lz * s;
+      const wz = o.z - lx * s + lz * c;
+      if (nav.circleBlocked(wx, wz, 0.06)) return false;
+    }
+  }
+  return true;
+}
+
+interface ClearPoint {
+  x: number;
+  z: number;
+  r: number;
+}
+
 function generateProps(
   rng: Rng,
   nav: NavGrid,
   rooms: GenRoom[],
   mix: PropKind[],
-  avoid: Vec2[],
+  avoid: ClearPoint[],
   density = 1,
 ): PropPlacement[] {
   const props: PropPlacement[] = [];
-  const used: Vec2[] = [...avoid];
+  const used: ClearPoint[] = [...avoid];
   const interiorKinds: PropKind[] = ['crate', 'barrel', 'server', 'sign', 'streetlight', 'pillar', 'obelisk', 'statue', 'vending', 'pipes', 'barrier'];
   for (const room of rooms) {
     const rw = room.x2 - room.x1 + 1;
     const rh = room.z2 - room.z1 + 1;
     const count = Math.max(1, Math.round(rw * rh * 0.075 * density));
     for (let i = 0; i < count; i++) {
-      for (let attempt = 0; attempt < 28; attempt++) {
+      for (let attempt = 0; attempt < 36; attempt++) {
         const cx = rng.int(room.x1, room.x2);
         const cz = rng.int(room.z1, room.z2);
         if (!nav.isWalk(cx, cz)) continue;
         const edge = isEdgeCell(nav, cx, cz);
-        const x = (cx + 0.5) * CELL_SIZE + rng.range(-0.5, 0.5);
-        const z = (cz + 0.5) * CELL_SIZE + rng.range(-0.5, 0.5);
+        const x = (cx + 0.5) * CELL_SIZE + rng.range(-0.4, 0.4);
+        const z = (cz + 0.5) * CELL_SIZE + rng.range(-0.4, 0.4);
+        const pool = edge ? mix : mix.filter((k) => interiorKinds.includes(k));
+        const kind = rng.pick(pool.length ? pool : mix);
+        let rotY = rng.chance(0.5) ? 0 : Math.PI / 2;
+        if (kind === 'car' || kind === 'dumpster' || kind === 'vending' || kind === 'barrier') rotY += rng.chance(0.5) ? 0 : Math.PI;
+        const shape = propFootprint(kind, x, z, rotY);
+        if (!footprintFits(nav, shape.obstacle)) continue;
         let ok = true;
         for (const u of used) {
           const dx = u.x - x;
           const dz = u.z - z;
-          if (dx * dx + dz * dz < 3.0 * 3.0) {
+          const minD = u.r + shape.radius + 0.35;
+          if (dx * dx + dz * dz < minD * minD) {
             ok = false;
             break;
           }
         }
         if (!ok) continue;
-        const pool = edge ? mix : mix.filter((k) => interiorKinds.includes(k));
-        const kind = rng.pick(pool.length ? pool : mix);
-        let rotY = rng.chance(0.5) ? 0 : Math.PI / 2;
-        if (kind === 'car' || kind === 'dumpster' || kind === 'vending' || kind === 'barrier') rotY += rng.chance(0.5) ? 0 : Math.PI;
         props.push({ kind, x, z, rotY, variant: rng.int(0, 5) });
-        used.push({ x, z });
+        nav.addObstacle(shape.obstacle);
+        used.push({ x, z, r: shape.radius + 0.35 });
         break;
       }
     }
@@ -168,7 +237,11 @@ export function generateHub(themeOverride?: ZoneTheme): GenZone {
   });
   const portalPos = cellCenter(HUB_LAYOUT.portal.x, HUB_LAYOUT.portal.z);
   const portals: GenPortal[] = [{ kind: 'rift', x: portalPos.x, z: portalPos.z }];
-  const avoid: Vec2[] = [playerSpawn, portalPos, ...npcs.map((n) => ({ x: n.x, z: n.z }))];
+  const avoid: ClearPoint[] = [
+    { x: playerSpawn.x, z: playerSpawn.z, r: 2.2 },
+    { x: portalPos.x, z: portalPos.z, r: 3.2 },
+    ...npcs.map((n) => ({ x: n.x, z: n.z, r: 2.4 })),
+  ];
   const rng = new Rng(0x51ed270b);
   const props = generateProps(rng, nav, rooms, theme.propMix, avoid, 1.25);
   return {
@@ -285,8 +358,8 @@ export function generateRift(depth: number, seed = makeSeed(), themeOverride?: Z
     }
   }
 
-  const avoid: Vec2[] = [playerSpawn];
-  for (const s of spawns) avoid.push({ x: s.x, z: s.z });
+  const avoid: ClearPoint[] = [{ x: playerSpawn.x, z: playerSpawn.z, r: 2.2 }];
+  for (const s of spawns) avoid.push({ x: s.x, z: s.z, r: 2.2 });
   const props = generateProps(rng, nav, rooms, theme.propMix, avoid, 1);
 
   return {
