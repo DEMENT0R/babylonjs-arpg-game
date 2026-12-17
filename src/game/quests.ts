@@ -164,6 +164,7 @@ export class QuestSystem {
       const slot = char.inventory.indexOf(null);
       if (slot >= 0) {
         char.inventory[slot] = item;
+        this.game.ui.markItemNew(item.uid);
         this.game.onInventoryChanged();
       } else {
         this.game.loot.spawnItem(item, this.game.player.pos, true);

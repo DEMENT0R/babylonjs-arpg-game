@@ -1,0 +1,183 @@
+{
+  "id": "ashen",
+  "name": "Пепельный Завет",
+  "description": "Тёмное фэнтези: рифтованные герои, звери и руины, смоделированные в Blender. GLB-модели с анимациями Idle/Walk/Attack/Cast.",
+  "version": "1.0.0",
+  "author": "Разлом · Blender",
+  "source": "models",
+  "preview": { "accent": "#ff9a3c", "background": "#160d08" },
+  "ui": {
+    "vars": {
+      "--skin-accent": "#ff9a3c",
+      "--skin-accent-2": "#d24b2a",
+      "--gold": "#d2a45c",
+      "--gold-bright": "#ffd58a",
+      "--text": "#e2d7c1",
+      "--bg": "#090605",
+      "--danger": "#d04535"
+    },
+    "titleKicker": "ПЕПЕЛЬНЫЙ ЗАВЕТ · ГЛУБИНЫ РАЗЛОМА",
+    "titleDescription": "Старый город сгорел, но Разлом остался. На пепле поднимаются руины, а в подземельях просыпаются твари Завета. Выберите героя, выкуйте снаряжение — и спуститесь в Горнило."
+  },
+  "palettes": {
+    "classes": {
+      "breacher": { "body": "#4f4d4c", "bodyDark": "#232120", "accent": "#ff9a3c", "metal": "#b8ad9d", "cloak": "#5a2a1c" },
+      "netrunner": { "body": "#3a3147", "bodyDark": "#1a1522", "accent": "#7fd4ff", "metal": "#a8a0b8", "cloak": "#2d2340" },
+      "operative": { "body": "#3f3a2c", "bodyDark": "#1c1913", "accent": "#ff5577", "metal": "#a59b84", "cloak": "#2e241d" },
+      "warden": { "body": "#d8cbb2", "bodyDark": "#6f6250", "accent": "#ffd26a", "metal": "#c2b8a4", "cloak": "#7a5520" }
+    },
+    "enemies": {
+      "guardian": { "body": "#3f2430", "bodyDark": "#1c0f16", "accent": "#ff6a3c", "metal": "#a58f7a", "eye": "#ffd08a", "cloak": "#341218" },
+      "architect": { "body": "#33201c", "bodyDark": "#180c0a", "accent": "#ff4a1c", "metal": "#c09a6a", "eye": "#ffb347", "cloak": "#3a120c" }
+    },
+    "npcs": {
+      "marra": { "body": "#2f2a3e", "bodyDark": "#15121d", "accent": "#ffd27a", "metal": "#9a8f7d", "cloak": "#332638" },
+      "grom": { "body": "#4a3c30", "bodyDark": "#241c16", "accent": "#ff8a3c", "metal": "#a99d8c", "cloak": "#512a16" },
+      "leila": { "body": "#263a30", "bodyDark": "#12201a", "accent": "#8fe07a", "metal": "#8fae96", "cloak": "#1d3a2c" },
+      "echo": { "body": "#2f3546", "bodyDark": "#161a24", "accent": "#8fb4ff", "metal": "#8c93a8", "cloak": "#1b2c4a" }
+    }
+  },
+  "portalColors": { "rift": "#ff8a3c", "exit": "#ffd27a" },
+  "zones": {
+    "hub": {
+      "name": "Убежище Завета",
+      "subtitle": "Последний очаг на пепле",
+      "ambient": "#1a120d",
+      "fogColor": "#0b0604",
+      "fogDensity": 0.008,
+      "hemiColor": "#b8805a",
+      "hemiGround": "#0b0705",
+      "hemiIntensity": 0.7,
+      "dirColor": "#ffbd7a",
+      "dirDir": [-0.35, -1, 0.45],
+      "dirIntensity": 1.3,
+      "floorColors": ["#231a14", "#1a120e", "#3c2a1d"],
+      "wallColors": ["#241a13", "#4a3524"],
+      "accentColors": ["#ff9a3c", "#ffd27a", "#c85a2e"],
+      "neonTexts": ["УБЕЖИЩЕ", "ЗАВЕТ", "РАЗЛОМ", "ОЧАГ", "ТАВЕРНА", "КУЗНЯ"],
+      "ambientParticles": "embers"
+    },
+    "streets": {
+      "name": "Пепельные кварталы",
+      "subtitle": "Сожжённый посад",
+      "ambient": "#18110d",
+      "fogColor": "#0a0605",
+      "fogDensity": 0.009,
+      "hemiColor": "#b4765a",
+      "hemiGround": "#0b0705",
+      "hemiIntensity": 0.66,
+      "dirColor": "#ffae70",
+      "dirDir": [-0.4, -1, 0.3],
+      "dirIntensity": 1.3,
+      "floorColors": ["#1d1611", "#16100c", "#34251a"],
+      "wallColors": ["#201711", "#3e2c1f"],
+      "accentColors": ["#ff8a3c", "#ffd27a", "#d24b2a", "#c77dff"],
+      "neonTexts": ["ТАВЕРНА «БЕЗДНА»", "ПОСТОЯЛЫЙ ДВОР", "ГИЛЬДИЯ", "АЛХИМИК", "КУЗНЯ", "РУИНЫ"],
+      "ambientParticles": "embers"
+    },
+    "metro": {
+      "name": "Затопленные катакомбы",
+      "subtitle": "Костяные галереи",
+      "ambient": "#12110e",
+      "fogColor": "#070705",
+      "fogDensity": 0.01,
+      "hemiColor": "#8b9a78",
+      "hemiGround": "#080906",
+      "hemiIntensity": 0.64,
+      "dirColor": "#d8e0b0",
+      "dirDir": [0.35, -1, -0.25],
+      "dirIntensity": 1.18,
+      "floorColors": ["#1b1a14", "#14140f", "#313023"],
+      "wallColors": ["#201f18", "#3d3b2c"],
+      "accentColors": ["#9ed36a", "#68c9c0", "#ffd27a"],
+      "neonTexts": ["КАТАКОМБЫ", "ВЫХОД", "НЕ ВХОДИТЬ", "КОСТИ", "ГЛУБИНЫ"],
+      "ambientParticles": "dust"
+    },
+    "rooftop": {
+      "name": "Бастион Обелиска",
+      "subtitle": "Верхний предел Завета",
+      "ambient": "#18131a",
+      "fogColor": "#0a070c",
+      "fogDensity": 0.009,
+      "hemiColor": "#a07a9e",
+      "hemiGround": "#0b070c",
+      "hemiIntensity": 0.66,
+      "dirColor": "#ff9d6c",
+      "dirDir": [0.4, -1, 0.35],
+      "dirIntensity": 1.28,
+      "floorColors": ["#1e1820", "#17121a", "#382c3d"],
+      "wallColors": ["#241c27", "#4a3b52"],
+      "accentColors": ["#ffb36b", "#c77dff", "#ff8a3c"],
+      "neonTexts": ["ОБЕЛИСК", "ЗАВЕТ", "НЕ ВХОДИТЬ", "БАСТИОН", "ПЕЧАТЬ"],
+      "ambientParticles": "embers"
+    },
+    "core": {
+      "name": "Горнило Бездны",
+      "subtitle": "Сердце Завета",
+      "ambient": "#1c0c08",
+      "fogColor": "#0d0403",
+      "fogDensity": 0.012,
+      "hemiColor": "#b0604a",
+      "hemiGround": "#120504",
+      "hemiIntensity": 0.68,
+      "dirColor": "#ff8a5a",
+      "dirDir": [-0.3, -1, -0.35],
+      "dirIntensity": 1.32,
+      "floorColors": ["#21110d", "#170b08", "#482019"],
+      "wallColors": ["#2a1411", "#57271f"],
+      "accentColors": ["#ff4a2a", "#ffb347", "#ff7a3c", "#c56bff"],
+      "neonTexts": ["ГОРНИЛО", "БЕЗДНА", "БЕГИ", "РАЗЛОМ", "ПУСТОТА"],
+      "ambientParticles": "embers"
+    }
+  },
+  "models": {
+    "hero_breacher": { "url": "models/hero_breacher.glb" },
+    "hero_netrunner": { "url": "models/hero_netrunner.glb" },
+    "hero_operative": { "url": "models/hero_operative.glb" },
+    "hero_warden": { "url": "models/hero_warden.glb" },
+    "enemy_corrupted": { "url": "models/enemy_corrupted.glb" },
+    "enemy_hound": { "url": "models/enemy_hound.glb" },
+    "enemy_cultist": { "url": "models/enemy_cultist.glb" },
+    "enemy_brute": { "url": "models/enemy_brute.glb" },
+    "enemy_boss": { "url": "models/enemy_boss.glb" },
+    "enemy_minion": { "url": "models/enemy_minion.glb" }
+  },
+  "characters": {
+    "classes": {
+      "breacher": { "model": "hero_breacher" },
+      "netrunner": { "model": "hero_netrunner" },
+      "operative": { "model": "hero_operative" },
+      "warden": { "model": "hero_warden" }
+    },
+    "enemies": {
+      "corrupted": { "model": "enemy_corrupted" },
+      "hound": { "model": "enemy_hound", "scale": 0.82 },
+      "gunner": { "model": "enemy_cultist" },
+      "brute": { "model": "enemy_brute", "scale": 0.88 },
+      "guardian": { "model": "enemy_boss", "scale": 0.88 },
+      "architect": { "model": "enemy_boss", "scale": 0.88 },
+      "spawnling": { "model": "enemy_minion" }
+    },
+    "npcs": {
+      "marra": { "model": "hero_netrunner", "scale": 0.98 },
+      "grom": { "model": "hero_breacher", "scale": 0.98 },
+      "leila": { "model": "hero_netrunner", "scale": 0.96 },
+      "echo": { "model": "hero_operative", "scale": 0.98 }
+    }
+  },
+  "props": {
+    "car": { "url": "models/prop_car.glb" },
+    "streetlight": { "url": "models/prop_streetlight.glb" },
+    "sign": { "url": "models/prop_sign.glb" },
+    "crate": { "url": "models/prop_crate.glb" },
+    "barrel": { "url": "models/prop_barrel.glb" },
+    "dumpster": { "url": "models/prop_dumpster.glb" },
+    "pillar": { "url": "models/prop_pillar.glb" },
+    "obelisk": { "url": "models/prop_obelisk.glb" },
+    "server": { "url": "models/prop_server.glb" },
+    "vending": { "url": "models/prop_vending.glb" },
+    "barrier": { "url": "models/prop_barrier.glb" },
+    "statue": { "url": "models/prop_statue.glb" },
+    "pipes": { "url": "models/prop_pipes.glb" }
+  }
+}

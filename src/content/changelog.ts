@@ -9,8 +9,8 @@ export interface GameCredit {
 
 export const GAME_INFO = {
   title: 'РАЗЛОМ: Хроники Бездны',
-  version: '1.1.0',
-  updated: '2026-12-17',
+  version: '1.2.0',
+  updated: '2026-12-18',
   tagline: 'Diablo-подобная ARPG в неоновом мегаполисе на Babylon.js',
   author: {
     name: 'Максим Безрукавников',
@@ -21,6 +21,8 @@ export const GAME_INFO = {
   },
   credits: [
     { name: 'Babylon.js', role: '3D-движок, рендеринг, тени и постобработка (Apache 2.0)', url: 'https://www.babylonjs.com/' },
+    { name: '@babylonjs/loaders', role: 'Загрузка GLB-моделей тем через glTF 2.0 (Apache 2.0)' },
+    { name: 'Blender 5.3', role: 'Сборка low-poly GLB-моделей и анимаций темы «Пепельный Завет»', url: 'https://www.blender.org/' },
     { name: 'Vite + TypeScript', role: 'Сборка и строгая типизация' },
     { name: 'Web Audio API', role: 'Процедурные SFX, музыка и атмосфера без внешних файлов' },
     {
@@ -31,7 +33,7 @@ export const GAME_INFO = {
     { name: 'Diablo Wiki · Maxroll · Blizzard Watch', role: 'Открытые материалы для сверки механик с Diablo 3' },
   ] as GameCredit[],
   legal: [
-    'Все 3D-модели, текстуры, иконки, эффекты, музыка и звуки создаются процедурно в браузере — внешних ассетов нет.',
+    'Процедурные модели, текстуры, иконки, эффекты, музыка и звуки создаются в браузере; GLB-модели темы «Пепельный Завет» созданы автором в Blender скриптом из репозитория.',
     'Проект не аффилирован с Blizzard Entertainment. Все товарные знаки принадлежат их владельцам.',
   ],
 };
@@ -59,6 +61,19 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '1.2.0',
+    date: '2026-12-18',
+    title: 'Темы и скины: процедурный неон и «Пепельный Завет» из Blender',
+    changes: [
+      { kind: 'added', text: 'Система тем/скинов: JSON-манифесты в public/themes, GLB-модели, палитры классов/врагов/NPC, перекраска зон, порталов и UI, переключение на лету в настройках.' },
+      { kind: 'added', text: 'Тема «Пепельный Завет»: 23 low-poly модели Blender (4 героя, 6 врагов, 4 NPC-модели через героев, 13 пропсов) с анимациями Idle/Walk/Attack/Cast.' },
+      { kind: 'added', text: 'Blender-скрипт tools/blender/generate_theme_assets.py для пересборки GLB-ассетов темы.' },
+      { kind: 'added', text: 'Процедурная тема «Неон-Сити» оформлена как встроенный скин по умолчанию; при отсутствии GLB работает автоматический fallback.' },
+      { kind: 'changed', text: 'Настройки: добавлен раздел «Тема / скин» с карточками тем, выбор сохраняется в localStorage.' },
+      { kind: 'docs', text: 'README и CREDITS: формат манифеста темы, роли материалов, команда сборки моделей и сведения об ассетах.' },
+    ],
+  },
   {
     version: '1.1.0',
     date: '2026-12-17',

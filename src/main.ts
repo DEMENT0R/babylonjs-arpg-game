@@ -7,7 +7,16 @@ if (!(canvas instanceof HTMLCanvasElement)) throw new Error('renderCanvas not fo
 
 const settings = new SettingsStore();
 const game = new Game(canvas, settings);
-game.render.start((dt) => game.frame(dt));
+void game
+  .init()
+  .then(() => {
+    game.render.start((dt) => game.frame(dt));
+  })
+  .catch((err) => {
+    console.error('[main] ошибка запуска игры', err);
+    if (!game.zone) game.loadTitleBackdrop();
+    game.render.start((dt) => game.frame(dt));
+  });
 
 const rotateHint = document.getElementById('rotate-hint');
 rotateHint?.classList.remove('hidden');

@@ -159,8 +159,12 @@ export const THEMES: Record<ThemeId, ZoneTheme> = {
 
 const DEPTH_CYCLE: ThemeId[] = ['streets', 'metro', 'rooftop', 'core'];
 
+export function themeIdForDepth(depth: number): ThemeId {
+  return DEPTH_CYCLE[(Math.max(1, depth) - 1) % DEPTH_CYCLE.length];
+}
+
 export function themeForDepth(depth: number): ZoneTheme {
-  return THEMES[DEPTH_CYCLE[(Math.max(1, depth) - 1) % DEPTH_CYCLE.length]];
+  return THEMES[themeIdForDepth(depth)];
 }
 
 export interface HubLayout {

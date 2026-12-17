@@ -1,5 +1,6 @@
 import { CLASSES, CLASS_LIST, MAIN_STAT_NAMES, type ClassDef } from '../content/classes';
-import type { CharacterData, ClassId, EquipSlot, Item, LabelEntry, NumberKind, PanelName } from '../types';
+import type { CharacterData, ClassId, EquipSlot, Item, ItemRarity, ItemSlotKind, LabelEntry, NumberKind, PanelName } from '../types';
+import type { SortDir, SortPreset } from '../game/inventory';
 import { clamp } from '../types';
 import type { Game } from '../game/game';
 import { xpToNext } from '../game/stats';
@@ -48,6 +49,11 @@ export class UI {
   selection: Selection | null = null;
   panelName: PanelName | null = null;
   panelEl: HTMLElement | null = null;
+  sortPreset: SortPreset = 'rarity';
+  sortDir: SortDir = 'desc';
+  filterSlot: ItemSlotKind | 'all' = 'all';
+  filterRarity: ItemRarity | 'all' = 'all';
+  readonly newItems = new Set<string>();
   private panelHost: HTMLElement | null = null;
 
   private readonly hud: HTMLElement;
@@ -246,14 +252,19 @@ export class UI {
       const riftsWord = mod10 === 1 && mod100 !== 11 ? 'разлом' : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? 'разлома' : 'разломов';
       cont = `<button class="btn primary title-continue" data-act="continue"><span>Продолжить</span><small>${def.name} · ${c.level} ур. · ${n} ${riftsWord}</small></button>`;
     }
+    const skinUi = this.game.render.skins.activeManifest.ui;
+    const kicker = skinUi?.titleKicker ?? 'НЕОН-СИТИ · СЕКТОР 7';
+    const desc =
+      skinUi?.titleDescription ??
+      'Бездна прорвала ткань мегаполиса. Пока корпорации считают убытки, охотники Ковчега спускаются в Разломы. Выберите класс, соберите снаряжение — и закройте врата.';
     const div = document.createElement('div');
     div.className = 'screen-title';
     div.innerHTML = `
       <div class="title-inner">
-        <div class="title-kicker">НЕОН-СИТИ · СЕКТОР 7</div>
+        <div class="title-kicker">${kicker}</div>
         <h1 class="game-title">РАЗЛОМ</h1>
         <div class="game-subtitle">ХРОНИКИ БЕЗДНЫ</div>
-        <p class="title-desc">Бездна прорвала ткань мегаполиса. Пока корпорации считают убытки, охотники Ковчега спускаются в Разломы. Выберите класс, соберите снаряжение — и закройте врата.</p>
+        <p class="title-desc">${desc}</p>
         <div class="title-menu">
           ${cont}
           <button class="btn ${save ? '' : 'primary'}" data-act="new">${save ? 'Новая игра' : 'Начать игру'}</button>
@@ -328,7 +339,8 @@ export class UI {
     cards.innerHTML = CLASS_LIST.map((c) => {
       const sel = c.id === this.csClass ? ' selected' : '';
       const firstSkill = SKILLS[c.skillIds[0]];
-      return `<button class="class-card${sel}" data-class="${c.id}" style="--cls-accent:${c.palette.accent};--cls-res:${c.resourceColor}">
+      const palette = this.game.render.skins.paletteForClass(c.id, c.palette);
+      return `<button class="class-card${sel}" data-class="${c.id}" style="--cls-accent:${palette.accent};--cls-res:${c.resourceColor}">
         <span class="class-glyph">${iconSvg(firstSkill?.icon ?? 'rune')}</span>
         <span class="class-card-name">${c.name}</span>
         <span class="class-card-title">${c.title}</span>
@@ -337,7 +349,7 @@ export class UI {
       </button>`;
     }).join('');
     const def = CLASSES[this.csClass];
-    detail.style.setProperty('--cls-accent', def.palette.accent);
+    detail.style.setProperty('--cls-accent', this.game.render.skins.paletteForClass(this.csClass, def.palette).accent);
     detail.innerHTML = `
       <div class="cd-name">${def.name}</div>
       <div class="cd-title">${def.title} · ${def.role}</div>
@@ -440,6 +452,20 @@ export class UI {
     if (this.titleVisible && !this.panelName) this.showTitle();
   }
 
+  /** Вызывается после смены темы/скина: сбрасывает кэши и обновляет открытые экраны. */
+  onSkinChanged(): void {
+    this.cache.clear();
+    this.zoneSig = '';
+    this.buffSig = '';
+    this.updateTouchVisibility();
+    if (this.panelName) this.refreshPanel();
+    if (this.titleVisible && this.game.state === 'title') {
+      this.showTitle();
+      // showTitle пересоздаёт титульный экран; возвращаем открытую панель наверх.
+      if (this.panelEl) this.screens.appendChild(this.panelEl);
+    }
+  }
+
   refreshBuffs(): void {
     const p = this.game.player;
     const row = this.el['buff-row'];
@@ -498,6 +524,10 @@ export class UI {
     if (this.panelName === 'quests') this.refreshPanel();
   }
 
+  markItemNew(uid: string): void {
+    this.newItems.add(uid);
+  }
+
   refreshInventory(): void {
     this.refreshPanel();
   }
@@ -544,6 +574,7 @@ export class UI {
     this.panelHost = null;
     this.panelName = null;
     this.selection = null;
+    this.newItems.clear();
     this.hideTooltip();
     this.updateTouchVisibility();
   }

@@ -346,6 +346,7 @@ export class LootManager {
       return false;
     }
     char.inventory[idx] = item;
+    game.ui.markItemNew(item.uid);
     const rarityIdx = item.rarity === 'magic' ? 1 : item.rarity === 'rare' ? 2 : item.rarity === 'legendary' ? 3 : item.rarity === 'set' ? 4 : 0;
     game.audio.play('pickup', { variant: rarityIdx });
     game.onInventoryChanged();

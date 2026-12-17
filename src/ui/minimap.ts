@@ -1,5 +1,5 @@
 import type { Game } from '../game/game';
-import { CELL_SIZE, THEMES } from '../content/zones';
+import { CELL_SIZE } from '../content/zones';
 import { RARITY_INFO } from '../content/items';
 
 function hexA(hex: string, a: number): string {
@@ -18,7 +18,7 @@ export function drawZoneMap(canvas: HTMLCanvasElement, game: Game, mode: 'minima
   ctx.clearRect(0, 0, W, H);
   const zone = game.zone;
   const nav = zone.nav;
-  const theme = THEMES[zone.theme];
+  const theme = game.zoneTheme(zone.theme);
   const accent = theme.accentColors[0] ?? '#35c8ff';
 
   let cellPx: number;
@@ -96,7 +96,7 @@ export function drawZoneMap(canvas: HTMLCanvasElement, game: Game, mode: 'minima
     dot(n.pos.x, n.pos.z, '#ffd75e', mode === 'full' ? 4 : 3.2, 'diamond');
   }
   for (const pv of game.portalVisuals) {
-    dot(pv.pos.x, pv.pos.z, pv.kind === 'rift' ? '#c56bff' : '#5cffb0', mode === 'full' ? 5 : 4, 'ring');
+    dot(pv.pos.x, pv.pos.z, game.render.skins.portalColor(pv.kind), mode === 'full' ? 5 : 4, 'ring');
   }
   for (const d of game.loot.drops) {
     if (d.kind !== 'item' || !d.item) continue;

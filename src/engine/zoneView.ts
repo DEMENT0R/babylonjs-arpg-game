@@ -16,6 +16,7 @@ import {
 import { CELL_SIZE, THEMES, type PropKind, type ZoneTheme } from '../content/zones';
 import type { GenZone, PropPlacement } from './zoneGen';
 import type { SharedAssets } from './textures';
+import type { PropVisual, SkinManager } from './skins';
 import {
   createBumpTexture,
   createGroundTextures,
@@ -44,18 +45,21 @@ export class ZoneView {
   readonly root: TransformNode;
   private readonly scene: Scene;
   private readonly assets: SharedAssets;
+  private readonly skins?: SkinManager;
   private readonly mats: StandardMaterial[] = [];
   private readonly texs: DynamicTexture[] = [];
   private readonly propMatCache = new Map<string, StandardMaterial>();
+  private readonly modelVisuals: PropVisual[] = [];
   private readonly signs: { mesh: Mesh; phase: number }[] = [];
   private readonly drones: SkyDrone[] = [];
   private time = 0;
 
-  constructor(scene: Scene, assets: SharedAssets, zone: GenZone) {
+  constructor(scene: Scene, assets: SharedAssets, zone: GenZone, themeOverride?: ZoneTheme, skins?: SkinManager) {
     this.scene = scene;
     this.assets = assets;
+    this.skins = skins;
     this.root = new TransformNode(`zone_${zone.seed}`, scene);
-    const theme = THEMES[zone.theme];
+    const theme = themeOverride ?? THEMES[zone.theme];
     this.buildSky(zone, theme);
     this.buildGround(zone, theme);
     this.buildWalls(zone, theme);
@@ -80,6 +84,8 @@ export class ZoneView {
   }
 
   dispose(): void {
+    for (const v of this.modelVisuals) v.dispose();
+    this.modelVisuals.length = 0;
     this.root.dispose(false, false);
     for (const m of this.mats) m.dispose();
     for (const t of this.texs) t.dispose();
@@ -427,6 +433,14 @@ export class ZoneView {
     const accent = theme.accentColors[p.variant % theme.accentColors.length];
     const H = theme.wallHeight;
 
+    // Тема со скином может подменить процедурный проп на GLB-модель из Blender.
+    const model = this.skins?.createPropVisual(p.kind, node, accent);
+    if (model) {
+      this.modelVisuals.push(model);
+      if (p.kind === 'sign') this.buildSignFace(node, p.variant, theme);
+      return;
+    }
+
     switch (p.kind) {
       case 'car':
         this.buildCar(node, p.variant, accent);
@@ -537,13 +551,18 @@ export class ZoneView {
   }
 
   private buildSign(node: TransformNode, variant: number, theme: ZoneTheme): void {
-    const text = theme.neonTexts[variant % theme.neonTexts.length];
-    const color = theme.accentColors[variant % theme.accentColors.length];
     const frame = this.propMat('#14181f');
     this.groundShadow(node, 0, 0, 1.6, 0.7);
     this.box(node, 'sign_base', 1.0, 0.22, 0.5, 0, 0.11, 0, frame);
     this.box(node, 'sign_post', 0.24, 0.55, 0.24, 0, 0.5, 0, frame);
     this.box(node, 'sign_frame', 2.5, 1.05, 0.16, 0, 1.85, 0, frame);
+    this.buildSignFace(node, variant, theme);
+  }
+
+  /** Светящаяся надпись на табличке; используется и процедурным пропом, и GLB-моделью. */
+  private buildSignFace(node: TransformNode, variant: number, theme: ZoneTheme): void {
+    const text = theme.neonTexts[variant % theme.neonTexts.length];
+    const color = theme.accentColors[variant % theme.accentColors.length];
     const key = `sign_${text}_${color}`;
     let tex: DynamicTexture | undefined;
     // текстуры знаков кэшируются по ключу в пределах зоны
@@ -565,14 +584,14 @@ export class ZoneView {
     mat.alpha = 0.92;
     const plane = MeshBuilder.CreatePlane('sign_face', { width: 2.34, height: 0.9 }, this.scene);
     plane.parent = node;
-    plane.position.set(0, 1.85, 0.095);
+    plane.position.set(0, 1.85, 0.16);
     plane.material = mat;
     plane.isPickable = false;
     this.signs.push({ mesh: plane, phase: variant * 2.3 });
     const back = plane.clone('sign_face_back');
     if (back) {
       back.parent = node;
-      back.position.set(0, 1.85, -0.095);
+      back.position.set(0, 1.85, -0.16);
       back.rotation.y = Math.PI;
       back.isPickable = false;
     }

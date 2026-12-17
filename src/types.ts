@@ -127,6 +127,8 @@ export interface Item {
   setName?: string;
   flavor?: string;
   sellPrice: number;
+  /** Закреплённый предмет нельзя продать или выбросить. */
+  locked?: boolean;
 }
 
 export interface QuestProgressState {

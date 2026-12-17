@@ -1,4 +1,4 @@
-import type { CharacterData, EquipSlot, Item, ItemSlotKind, MainStat, PanelName } from '../types';
+import type { CharacterData, EquipSlot, Item, ItemRarity, ItemSlotKind, MainStat, PanelName } from '../types';
 import type { UI, Selection } from './ui';
 import { CLASSES, MAIN_STAT_NAMES } from '../content/classes';
 import { DIFFICULTIES, getDifficulty } from '../content/difficulties';
@@ -6,9 +6,10 @@ import { QUESTS, QUEST_MAP } from '../content/quests';
 import { NPC_MAP } from '../content/npcs';
 import { SKILLS } from '../content/skills';
 import { RARITY_INFO, SLOT_LABELS, EQUIP_SLOT_LABELS } from '../content/items';
-import { buyPriceFor, sellPriceFor } from '../game/stats';
+import { buyPriceFor, computeStats, sellPriceFor } from '../game/stats';
+import { buildScore, RARITY_ORDER, SORT_PRESETS, upgradeHint, type SortPreset } from '../game/inventory';
 import { bossForDepth } from '../content/enemies';
-import { themeForDepth } from '../content/zones';
+
 import { GAME_INFO, CHANGELOG, CHANGE_LABELS } from '../content/changelog';
 import { iconSvg } from '../content/icons';
 import { itemIconHtml, itemTooltipHtml, skillTooltipHtml } from './tooltip';
@@ -139,15 +140,70 @@ function equipGridHtml(char: CharacterData, sel: Selection | null): string {
   );
 }
 
-function invGridHtml(items: (Item | null)[], kind: 'inv' | 'stash', sel: Selection | null): string {
+type PanelMode = 'inventory' | 'vendor' | 'stash';
+
+function sectionHeadHtml(titleHtml: string, toolsHtml: string): string {
+  return `<div class="section-head"><div class="section-title">${titleHtml}</div>${toolsHtml}</div>`;
+}
+
+function itemMatchesFilter(ui: UI, item: Item): boolean {
+  return (ui.filterSlot === 'all' || item.slot === ui.filterSlot) && (ui.filterRarity === 'all' || item.rarity === ui.filterRarity);
+}
+
+function invCountMuted(ui: UI, char: CharacterData): string {
+  const total = char.inventory.filter(Boolean).length;
+  if (ui.filterSlot === 'all' && ui.filterRarity === 'all') return `${total} / 60`;
+  const shown = char.inventory.filter((it) => it && itemMatchesFilter(ui, it)).length;
+  return `${total} / 60 · показано ${shown}`;
+}
+
+function gridToolsHtml(ui: UI, opts: { target: 'inv' | 'stash'; filters?: boolean; sell?: boolean }): string {
+  const parts: string[] = [];
+  const presetOpts = SORT_PRESETS.map((p) => `<option value="${p.id}"${ui.sortPreset === p.id ? ' selected' : ''}>${p.label}</option>`).join('');
+  parts.push(`<select class="mini-select" data-sort-preset title="Сортировка">${presetOpts}</select>`);
+  parts.push(`<button class="btn mini" data-sort-dir title="${ui.sortDir === 'desc' ? 'По убыванию' : 'По возрастанию'}">${ui.sortDir === 'desc' ? '↓' : '↑'}</button>`);
+  parts.push(`<button class="btn mini" data-sort-apply data-target="${opts.target}" title="Отсортировать и убрать пустоты">Сортировать</button>`);
+  parts.push(`<button class="btn mini" data-compact data-target="${opts.target}" title="Сдвинуть предметы к началу, сохранив порядок">Сложить</button>`);
+  if (opts.filters) {
+    const slotOpts = Object.entries(SLOT_LABELS)
+      .map(([k, v]) => `<option value="${k}"${ui.filterSlot === k ? ' selected' : ''}>${v}</option>`)
+      .join('');
+    const rarityOpts = RARITY_ORDER.map((r) => `<option value="${r}"${ui.filterRarity === r ? ' selected' : ''}>${RARITY_INFO[r].label}</option>`).join('');
+    parts.push(`<select class="mini-select" data-filter-slot title="Фильтр по типу"><option value="all"${ui.filterSlot === 'all' ? ' selected' : ''}>Все типы</option>${slotOpts}</select>`);
+    parts.push(`<select class="mini-select" data-filter-rarity title="Фильтр по редкости"><option value="all"${ui.filterRarity === 'all' ? ' selected' : ''}>Все редкости</option>${rarityOpts}</select>`);
+  }
+  if (opts.sell) {
+    parts.push(`<select class="mini-select" data-sell-rarity title="Массовая продажа"><option value="">Продать…</option><option value="common">Обычные</option><option value="magic">Магические</option><option value="rare">Редкие</option></select>`);
+    parts.push(`<button class="btn mini" data-sell-go title="Продать незакреплённые предметы выбранной редкости">Продать</button>`);
+  }
+  return `<div class="grid-tools">${parts.join('')}</div>`;
+}
+
+function invCellHtml(ui: UI, char: CharacterData, item: Item, index: number, kind: 'inv' | 'stash', sel: Selection | null, baseScore: number): string {
+  const selected = sel && sel.kind === kind && sel.index === index ? ' selected' : '';
+  const hint = upgradeHint(char, item, baseScore);
+  const badges =
+    (hint ? `<span class="cell-badge ${hint}" title="${hint === 'up' ? 'Сильнее надетого' : 'Слабее надетого'}">${hint === 'up' ? '▲' : '▼'}</span>` : '') +
+    (item.locked ? `<span class="cell-lock" title="Закреплён">${iconSvg('shieldFull')}</span>` : '') +
+    (ui.newItems.has(item.uid) ? `<span class="cell-new" title="Новый предмет"></span>` : '');
+  return `<div class="inv-cell rarity-${item.rarity}${selected}${item.locked ? ' locked' : ''}" data-kind="${kind}" data-index="${index}">${itemIconHtml(item)}${badges}</div>`;
+}
+
+function invGridHtml(ui: UI, char: CharacterData, items: (Item | null)[], kind: 'inv' | 'stash', sel: Selection | null): string {
+  const baseScore = buildScore(computeStats(char));
+  const gridCls = kind === 'stash' ? 'item-grid stash-grid' : 'item-grid';
+  if (kind === 'inv' && (ui.filterSlot !== 'all' || ui.filterRarity !== 'all')) {
+    const matched: { item: Item; index: number }[] = [];
+    items.forEach((it, i) => {
+      if (it && itemMatchesFilter(ui, it)) matched.push({ item: it, index: i });
+    });
+    if (!matched.length) return `<div class="empty-note">Под фильтр ничего не подходит.</div>`;
+    return `<div class="${gridCls}">${matched.map(({ item, index }) => invCellHtml(ui, char, item, index, kind, sel, baseScore)).join('')}</div>`;
+  }
   const cells = items
-    .map((it, i) => {
-      if (!it) return `<div class="inv-cell empty" data-kind="${kind}" data-index="${i}"></div>`;
-      const selected = sel && sel.kind === kind && sel.index === i ? ' selected' : '';
-      return `<div class="inv-cell rarity-${it.rarity}${selected}" data-kind="${kind}" data-index="${i}">${itemIconHtml(it)}</div>`;
-    })
+    .map((it, i) => (it ? invCellHtml(ui, char, it, i, kind, sel, baseScore) : `<div class="inv-cell empty" data-kind="${kind}" data-index="${i}"></div>`))
     .join('');
-  return `<div class="item-grid ${kind === 'stash' ? 'stash-grid' : ''}">${cells}</div>`;
+  return `<div class="${gridCls}">${cells}</div>`;
 }
 
 function stockGridHtml(items: Item[], sel: Selection | null): string {
@@ -166,7 +222,11 @@ function stockGridHtml(items: Item[], sel: Selection | null): string {
   );
 }
 
-function detailHtml(ui: UI, selData: { item: Item; equippedSlot?: EquipSlot } | null, mode: 'inventory' | 'vendor' | 'stash'): string {
+function lockButtonHtml(item: Item): string {
+  return `<button class="btn ghost" data-act="lock" title="${item.locked ? 'Предмет снова можно продать и выбросить' : 'Защитить предмет от продажи и выброса'}">${item.locked ? 'Снять закрепление' : 'Закрепить'}</button>`;
+}
+
+function detailHtml(ui: UI, selData: { item: Item; equippedSlot?: EquipSlot } | null, mode: PanelMode): string {
   const game = ui.game;
   const char = game.char;
   const sel = ui.selection;
@@ -176,9 +236,10 @@ function detailHtml(ui: UI, selData: { item: Item; equippedSlot?: EquipSlot } | 
   const { item, equippedSlot } = selData;
   let buttons = '';
   let tt = '';
+  const lockedAttr = item.locked ? ' disabled title="Предмет закреплён"' : '';
   if (mode === 'inventory') {
     if (sel.kind === 'inv') {
-      buttons = `<button class="btn primary" data-act="equip">Экипировать</button><button class="btn danger" data-act="drop">Выбросить</button>`;
+      buttons = `<button class="btn primary" data-act="equip">Экипировать</button>${lockButtonHtml(item)}<button class="btn danger" data-act="drop"${lockedAttr}>Выбросить</button>`;
     } else if (sel.kind === 'equip') {
       buttons = `<button class="btn primary" data-act="unequip">Снять</button>`;
     }
@@ -187,40 +248,262 @@ function detailHtml(ui: UI, selData: { item: Item; equippedSlot?: EquipSlot } | 
     if (sel.kind === 'vendor') {
       buttons = `<button class="btn primary" data-act="buy">Купить за ${buyPriceFor(item)}</button>`;
       tt = itemTooltipHtml(item, { char, buyPrice: buyPriceFor(item) });
-    } else {
-      buttons = `<button class="btn primary" data-act="sell">Продать за ${sellPriceFor(item)}</button>`;
+    } else if (sel.kind === 'inv') {
+      buttons = `<button class="btn primary" data-act="sell"${lockedAttr}>Продать за ${sellPriceFor(item)}</button>${lockButtonHtml(item)}`;
       tt = itemTooltipHtml(item, { char, equippedSlot });
     }
   } else {
     if (sel.kind === 'stash') {
-      buttons = `<button class="btn primary" data-act="toInv">В инвентарь</button>`;
+      buttons = `<button class="btn primary" data-act="toInv">В инвентарь</button>${lockButtonHtml(item)}`;
       tt = itemTooltipHtml(item, { char, equippedSlot, compare: true });
-    } else {
-      buttons = `<button class="btn primary" data-act="toStash">В хранилище</button>`;
+    } else if (sel.kind === 'inv') {
+      buttons = `<button class="btn primary" data-act="toStash">В хранилище</button>${lockButtonHtml(item)}`;
       tt = itemTooltipHtml(item, { char });
     }
   }
   return `<div class="detail-tooltip">${tt}</div><div class="detail-actions">${buttons}</div>`;
 }
 
-function bindDetailActions(host: HTMLElement, ui: UI): void {
-  host.querySelectorAll<HTMLButtonElement>('.detail-box [data-act]').forEach((btn) => {
+function tryDropItem(ui: UI, idx: number): void {
+  const game = ui.game;
+  const item = game.char?.inventory[idx];
+  if (!item) return;
+  if (item.locked) {
+    game.toast('Предмет закреплён', 'warn');
+    game.audio.play('deny');
+    return;
+  }
+  if ((item.rarity === 'legendary' || item.rarity === 'set') && !window.confirm(`Выбросить «${item.name}»?`)) return;
+  ui.selection = null;
+  if (!game.dropInventoryItem(idx)) ui.refreshPanel();
+}
+
+function trySellItem(ui: UI, idx: number, npcId: string): void {
+  const game = ui.game;
+  const item = game.char?.inventory[idx];
+  if (!item) return;
+  if (item.locked) {
+    game.toast('Предмет закреплён', 'warn');
+    game.audio.play('deny');
+    return;
+  }
+  const price = sellPriceFor(item);
+  if ((item.rarity === 'legendary' || item.rarity === 'set') && !window.confirm(`Продать «${item.name}» за ${price} золота?`)) return;
+  ui.selection = null;
+  if (!game.sellItem(idx, npcId)) ui.refreshPanel();
+}
+
+function bindDetailActions(root: HTMLElement, ui: UI): void {
+  root.querySelectorAll<HTMLButtonElement>('[data-act]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (btn.disabled) return;
       const game = ui.game;
       const sel = ui.selection;
       if (!sel) return;
       const act = btn.dataset.act;
-      ui.selection = null;
-      if (act === 'equip' && sel.kind === 'inv') game.equipItem(sel.index);
-      else if (act === 'drop' && sel.kind === 'inv') game.dropInventoryItem(sel.index);
-      else if (act === 'unequip' && sel.kind === 'equip') game.unequipItem(sel.slot);
-      else if (act === 'sell' && sel.kind === 'inv' && game.vendorNpc) game.sellItem(sel.index, game.vendorNpc);
-      else if (act === 'buy' && sel.kind === 'vendor' && game.vendorNpc) game.buyItem(game.vendorNpc, sel.index);
-      else if (act === 'toStash' && sel.kind === 'inv') game.moveToStash(sel.index);
-      else if (act === 'toInv' && sel.kind === 'stash') game.moveFromStash(sel.index);
+      if (act === 'lock' && (sel.kind === 'inv' || sel.kind === 'stash')) {
+        game.toggleItemLock(sel.kind, sel.index);
+        return;
+      }
+      if (act === 'equip' && sel.kind === 'inv') {
+        ui.selection = null;
+        if (!game.equipItem(sel.index)) ui.refreshPanel();
+      } else if (act === 'drop' && sel.kind === 'inv') {
+        tryDropItem(ui, sel.index);
+      } else if (act === 'unequip' && sel.kind === 'equip') {
+        ui.selection = null;
+        if (!game.unequipItem(sel.slot)) ui.refreshPanel();
+      } else if (act === 'sell' && sel.kind === 'inv' && game.vendorNpc) {
+        trySellItem(ui, sel.index, game.vendorNpc);
+      } else if (act === 'buy' && sel.kind === 'vendor' && game.vendorNpc) {
+        ui.selection = null;
+        if (!game.buyItem(game.vendorNpc, sel.index)) ui.refreshPanel();
+      } else if (act === 'toStash' && sel.kind === 'inv') {
+        ui.selection = null;
+        if (!game.moveToStash(sel.index)) ui.refreshPanel();
+      } else if (act === 'toInv' && sel.kind === 'stash') {
+        ui.selection = null;
+        if (!game.moveFromStash(sel.index)) ui.refreshPanel();
+      }
+    });
+  });
+}
+
+function updateSelectionDom(host: HTMLElement, sel: Selection | null): void {
+  host.querySelectorAll<HTMLElement>('.equip-slot[data-slot]').forEach((el) => {
+    el.classList.toggle('selected', !!sel && sel.kind === 'equip' && sel.slot === el.dataset.slot);
+  });
+  host.querySelectorAll<HTMLElement>('.inv-cell[data-kind][data-index]').forEach((el) => {
+    const kind = el.dataset.kind;
+    const idx = Number(el.dataset.index);
+    el.classList.toggle('selected', !!sel && sel.kind === kind && 'index' in sel && sel.index === idx);
+  });
+}
+
+function renderDetail(host: HTMLElement, ui: UI, mode: PanelMode): void {
+  const box = host.querySelector<HTMLElement>('.detail-box');
+  if (!box) return;
+  box.innerHTML = detailHtml(ui, selectedItem(ui), mode);
+  bindDetailActions(box, ui);
+}
+
+function applySelection(host: HTMLElement, ui: UI, mode: PanelMode, sel: Selection | null): void {
+  ui.selection = sel;
+  ui.hideTooltip();
+  if (sel && (sel.kind === 'inv' || sel.kind === 'stash')) {
+    const it = selectedItem(ui)?.item;
+    if (it && ui.newItems.delete(it.uid)) {
+      host.querySelector(`.inv-cell[data-kind="${sel.kind}"][data-index="${sel.index}"] .cell-new`)?.remove();
+    }
+  }
+  updateSelectionDom(host, sel);
+  renderDetail(host, ui, mode);
+}
+
+function sortGrid(ui: UI, target: 'inv' | 'stash', action: 'sort' | 'compact'): void {
+  const game = ui.game;
+  const char = game.char;
+  if (!char) return;
+  const arr = target === 'stash' ? char.stash : char.inventory;
+  const sel = ui.selection;
+  const selUid = sel && sel.kind === target ? (arr[sel.index]?.uid ?? null) : null;
+  const ok =
+    action === 'sort'
+      ? target === 'stash'
+        ? game.sortStash(ui.sortPreset, ui.sortDir)
+        : game.sortInventory(ui.sortPreset, ui.sortDir)
+      : target === 'stash'
+        ? game.compactStash()
+        : game.compactInventory();
+  if (!ok) return;
+  if (sel && sel.kind === target && selUid) {
+    const idx = arr.findIndex((it) => it?.uid === selUid);
+    ui.selection = idx >= 0 ? { kind: target, index: idx } : null;
+  }
+  game.onInventoryChanged();
+}
+
+function clearHiddenSelection(ui: UI): void {
+  const sel = ui.selection;
+  if (!sel || sel.kind !== 'inv') return;
+  const it = ui.game.char?.inventory[sel.index];
+  if (it && !itemMatchesFilter(ui, it)) ui.selection = null;
+}
+
+function bindGridToolbar(host: HTMLElement, ui: UI): void {
+  const game = ui.game;
+  const char = game.char;
+  if (!char) return;
+  host.querySelectorAll<HTMLSelectElement>('[data-sort-preset]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      ui.sortPreset = sel.value as SortPreset;
+      host.querySelectorAll<HTMLSelectElement>('[data-sort-preset]').forEach((s) => {
+        s.value = ui.sortPreset;
+      });
+    });
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-sort-dir]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.sortDir = ui.sortDir === 'desc' ? 'asc' : 'desc';
+      host.querySelectorAll<HTMLButtonElement>('[data-sort-dir]').forEach((b) => {
+        b.textContent = ui.sortDir === 'desc' ? '↓' : '↑';
+        b.title = ui.sortDir === 'desc' ? 'По убыванию' : 'По возрастанию';
+      });
+    });
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-sort-apply]').forEach((btn) => {
+    btn.addEventListener('click', () => sortGrid(ui, btn.dataset.target === 'stash' ? 'stash' : 'inv', 'sort'));
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-compact]').forEach((btn) => {
+    btn.addEventListener('click', () => sortGrid(ui, btn.dataset.target === 'stash' ? 'stash' : 'inv', 'compact'));
+  });
+  host.querySelectorAll<HTMLSelectElement>('[data-filter-slot]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      ui.filterSlot = sel.value as ItemSlotKind | 'all';
+      clearHiddenSelection(ui);
       ui.refreshPanel();
     });
   });
+  host.querySelectorAll<HTMLSelectElement>('[data-filter-rarity]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      ui.filterRarity = sel.value as ItemRarity | 'all';
+      clearHiddenSelection(ui);
+      ui.refreshPanel();
+    });
+  });
+  host.querySelector<HTMLButtonElement>('[data-sell-go]')?.addEventListener('click', () => {
+    const npcId = game.vendorNpc;
+    const rarity = host.querySelector<HTMLSelectElement>('[data-sell-rarity]')?.value as 'common' | 'magic' | 'rare' | '' | undefined;
+    if (!npcId || !rarity) return;
+    const eligible = char.inventory.filter((it): it is Item => !!it && !it.locked && it.rarity === rarity);
+    if (!eligible.length) {
+      game.toast('Нет подходящих предметов', 'info');
+      return;
+    }
+    const total = eligible.reduce((sum, it) => sum + sellPriceFor(it), 0);
+    if (!window.confirm(`Продать предметов: ${eligible.length} за ${total} золота?`)) return;
+    ui.selection = null;
+    game.sellJunk(npcId, rarity);
+  });
+}
+
+function bindGridCells(host: HTMLElement, ui: UI, mode: PanelMode): void {
+  const game = ui.game;
+  const char = game.char;
+  if (!char) return;
+
+  if (mode === 'inventory') {
+    host.querySelectorAll<HTMLElement>('.equip-slot[data-slot]').forEach((el) => {
+      const slot = el.dataset.slot as EquipSlot;
+      const item = char.equipment[slot];
+      if (!item) return;
+      el.addEventListener('click', () => applySelection(host, ui, mode, { kind: 'equip', slot }));
+      el.addEventListener('dblclick', () => {
+        ui.selection = null;
+        if (!game.unequipItem(slot)) ui.refreshPanel();
+      });
+      tooltipBind(ui, el, () => itemTooltipHtml(item, { char, equippedSlot: slot, compare: false }));
+    });
+  }
+
+  host.querySelectorAll<HTMLElement>('.inv-cell[data-kind="inv"], .inv-cell[data-kind="stash"]').forEach((el) => {
+    const kind = el.dataset.kind as 'inv' | 'stash';
+    const idx = Number(el.dataset.index);
+    const item = (kind === 'stash' ? char.stash : char.inventory)[idx];
+    if (!item) return;
+    el.addEventListener('click', () => applySelection(host, ui, mode, { kind, index: idx }));
+    el.addEventListener('dblclick', () => {
+      if (mode === 'inventory') {
+        if (kind !== 'inv') return;
+        ui.selection = null;
+        if (!game.equipItem(idx)) ui.refreshPanel();
+      } else if (mode === 'vendor') {
+        if (kind !== 'inv' || !game.vendorNpc) return;
+        trySellItem(ui, idx, game.vendorNpc);
+      } else {
+        ui.selection = null;
+        if (kind === 'inv') {
+          if (!game.moveToStash(idx)) ui.refreshPanel();
+        } else if (!game.moveFromStash(idx)) ui.refreshPanel();
+      }
+    });
+    tooltipBind(ui, el, () => itemTooltipHtml(item, { char }));
+  });
+
+  if (mode === 'vendor') {
+    host.querySelectorAll<HTMLElement>('.shop-cell').forEach((el) => {
+      const idx = Number(el.dataset.index);
+      const item = game.vendorStocks[game.vendorNpc ?? '']?.[idx];
+      if (!item) return;
+      el.addEventListener('click', () => applySelection(host, ui, mode, { kind: 'vendor', index: idx }));
+      el.addEventListener('dblclick', () => {
+        if (!game.vendorNpc) return;
+        ui.selection = null;
+        if (!game.buyItem(game.vendorNpc, idx)) ui.refreshPanel();
+      });
+      tooltipBind(ui, el, () => itemTooltipHtml(item, { char, buyPrice: buyPriceFor(item) }));
+    });
+  }
 }
 
 // ─────────────────────────── Инвентарь ───────────────────────────
@@ -230,7 +513,6 @@ function mountInventory(ui: UI, host: HTMLElement): void {
   const char = game.char;
   if (!char) return;
   if (ui.selection && !selectedItem(ui)) ui.selection = null;
-  const selData = selectedItem(ui);
   host.innerHTML = panelShell(
     ui,
     'inventory',
@@ -242,47 +524,17 @@ function mountInventory(ui: UI, host: HTMLElement): void {
         ${equipGridHtml(char, ui.selection)}
       </div>
       <div class="inv-right">
-        <div class="section-title">Сумка <span class="muted">${char.inventory.filter(Boolean).length} / 60</span></div>
-        ${invGridHtml(char.inventory, 'inv', ui.selection)}
+        ${sectionHeadHtml(`Сумка <span class="muted">${invCountMuted(ui, char)}</span>`, gridToolsHtml(ui, { target: 'inv', filters: true }))}
+        ${invGridHtml(ui, char, char.inventory, 'inv', ui.selection)}
       </div>
     </div>
-    <div class="detail-box" id="detail-box">${detailHtml(ui, selData, 'inventory')}</div>`,
+    <div class="detail-box"></div>`,
     'ЛКМ — выбрать · 2×ЛКМ — экипировать / снять · I или Esc — закрыть',
   );
   bindShell(host, ui);
-
-  host.querySelectorAll<HTMLElement>('.equip-slot').forEach((el) => {
-    const slot = el.dataset.slot as EquipSlot;
-    const item = char.equipment[slot];
-    if (!item) return;
-    el.addEventListener('click', () => {
-      ui.selection = { kind: 'equip', slot };
-      ui.refreshPanel();
-    });
-    el.addEventListener('dblclick', () => {
-      ui.selection = null;
-      game.unequipItem(slot);
-      ui.refreshPanel();
-    });
-    tooltipBind(ui, el, () => itemTooltipHtml(item, { char, equippedSlot: slot, compare: false }));
-  });
-
-  host.querySelectorAll<HTMLElement>('.inv-cell').forEach((el) => {
-    const idx = Number(el.dataset.index);
-    const item = char.inventory[idx];
-    if (!item) return;
-    el.addEventListener('click', () => {
-      ui.selection = { kind: 'inv', index: idx };
-      ui.refreshPanel();
-    });
-    el.addEventListener('dblclick', () => {
-      ui.selection = null;
-      game.equipItem(idx);
-      ui.refreshPanel();
-    });
-    tooltipBind(ui, el, () => itemTooltipHtml(item, { char }));
-  });
-  bindDetailActions(host, ui);
+  bindGridToolbar(host, ui);
+  bindGridCells(host, ui, 'inventory');
+  renderDetail(host, ui, 'inventory');
 }
 
 // ─────────────────────────── Персонаж ───────────────────────────
@@ -481,6 +733,8 @@ function mountMap(ui: UI, host: HTMLElement): void {
   const subtitle = rift
     ? `Разлом · Глубина ${rift.depth} · ${getDifficulty(rift.difficulty).name}`
     : `${zone.subtitle} · ${getDifficulty(char.difficulty).name}`;
+  const portalRift = game.render.skins.portalColor('rift');
+  const portalExit = game.render.skins.portalColor('exit');
   const body = `<div class="map-layout">
     <div class="map-canvas-wrap"><canvas id="full-map" width="640" height="460"></canvas></div>
     <div class="map-legend">
@@ -488,8 +742,8 @@ function mountMap(ui: UI, host: HTMLElement): void {
       <div class="legend-item"><i style="background:#ff5555"></i>Враги</div>
       <div class="legend-item"><i style="background:#ffb347"></i>Элита</div>
       <div class="legend-item"><i style="background:#ffd75e"></i>NPC</div>
-      <div class="legend-item"><i style="background:#c56bff"></i>Портал Разлома</div>
-      <div class="legend-item"><i style="background:#5cffb0"></i>Выход</div>
+      <div class="legend-item"><i style="background:${portalRift}"></i>Портал Разлома</div>
+      <div class="legend-item"><i style="background:${portalExit}"></i>Выход</div>
       <div class="legend-item"><i style="background:#ff8a2a"></i>Редкий лут</div>
       <div class="legend-note">Карта показывает всю зону. Неисследованных областей в Разломе нет — но враги видны только после появления.</div>
     </div>
@@ -558,7 +812,28 @@ function mountSettings(ui: UI, host: HTMLElement): void {
     ['on', 'Всегда включено'],
     ['off', 'Выключено'],
   ];
+  const activeSkin = game.render.skins.activeId;
+  const skins = game.render.skins.list();
+  const skinCards = skins
+    .map((skin) => {
+      const kind = skin.source === 'models' ? `Blender GLB · ${skin.modelCount} моделей` : 'Процедурная графика';
+      return `<button class="skin-card${skin.id === activeSkin ? ' selected' : ''}" data-skin="${esc(skin.id)}" style="--skin-a:${esc(skin.preview.accent)};--skin-b:${esc(skin.preview.background)}">
+        <span class="skin-swatch"></span>
+        <span class="skin-info">
+          <b>${esc(skin.name)}</b>
+          <small>${esc(skin.description)}</small>
+          <em>${kind}${skin.author ? ` · ${esc(skin.author)}` : ''}</em>
+        </span>
+        ${skin.id === activeSkin ? '<span class="skin-active">Активна</span>' : ''}
+      </button>`;
+    })
+    .join('');
   const body = `<div class="settings-grid">
+    <section class="set-section set-section-wide">
+      <h3>Тема / скин</h3>
+      <div class="skin-grid">${skinCards}</div>
+      <div class="set-note">Тема меняет 3D-модели героев, врагов, NPC, пропсов и окружения, палитры зон и оформление интерфейса. Смена применяется сразу, без перезагрузки. Новые темы добавляются файлами в <code>public/themes/</code>.</div>
+    </section>
     <section class="set-section">
       <h3>Звук</h3>
       ${sliderRow('masterVolume', 'Общая громкость', s.masterVolume)}
@@ -597,6 +872,23 @@ function mountSettings(ui: UI, host: HTMLElement): void {
       const label = host.querySelector<HTMLElement>(`[data-val="${key}"]`);
       if (label) label.textContent = `${Math.round(val * 100)}%`;
       game.settings.set(key, val);
+    });
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-skin]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.skin;
+      if (!id || id === game.render.skins.activeId || btn.disabled) return;
+      btn.classList.add('loading');
+      host.querySelectorAll<HTMLButtonElement>('[data-skin]').forEach((b) => {
+        b.disabled = true;
+      });
+      void game.applySkin(id).finally(() => {
+        host.querySelectorAll<HTMLButtonElement>('[data-skin]').forEach((b) => {
+          b.disabled = false;
+          b.classList.remove('loading');
+        });
+        ui.refreshPanel();
+      });
     });
   });
   host.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
@@ -757,52 +1049,22 @@ function mountVendor(ui: UI, host: HTMLElement): void {
   if (!char || !npc) return;
   if (ui.selection && !selectedItem(ui)) ui.selection = null;
   const stock = game.vendorStocks[npc.id] ?? [];
-  const selData = selectedItem(ui);
   const body = `<div class="vendor-layout">
     <div class="vendor-col">
       <div class="section-title">${npc.name}: товары</div>
       ${stock.length ? stockGridHtml(stock, ui.selection) : `<div class="empty-note">Товары закончились. Загляните после следующего похода в Разлом.</div>`}
     </div>
     <div class="vendor-col">
-      <div class="section-title">Ваш инвентарь <span class="muted">${char.inventory.filter(Boolean).length} / 60</span></div>
-      ${invGridHtml(char.inventory, 'inv', ui.selection)}
+      ${sectionHeadHtml(`Инвентарь <span class="muted">${invCountMuted(ui, char)}</span>`, gridToolsHtml(ui, { target: 'inv', filters: true, sell: true }))}
+      ${invGridHtml(ui, char, char.inventory, 'inv', ui.selection)}
     </div>
   </div>
-  <div class="detail-box">${detailHtml(ui, selData, 'vendor')}</div>`;
+  <div class="detail-box"></div>`;
   host.innerHTML = panelShell(ui, 'vendor', npc.name, `${npc.title} · <span class="gold">${char.gold} золота</span>`, body, 'ЛКМ — выбрать · 2×ЛКМ — купить / продать · Esc — закрыть', 'panel-wide');
   bindShell(host, ui);
-
-  host.querySelectorAll<HTMLElement>('.shop-cell').forEach((el) => {
-    const idx = Number(el.dataset.index);
-    const item = stock[idx];
-    if (!item) return;
-    el.addEventListener('click', () => {
-      ui.selection = { kind: 'vendor', index: idx };
-      ui.refreshPanel();
-    });
-    el.addEventListener('dblclick', () => {
-      ui.selection = null;
-      game.buyItem(npc.id, idx);
-      ui.refreshPanel();
-    });
-    tooltipBind(ui, el, () => itemTooltipHtml(item, { char, buyPrice: buyPriceFor(item) }));
-  });
-  host.querySelectorAll<HTMLElement>('.inv-cell[data-kind="inv"]').forEach((el) => {
-    const idx = Number(el.dataset.index);
-    const item = char.inventory[idx];
-    if (!item) return;
-    el.addEventListener('click', () => {
-      ui.selection = { kind: 'inv', index: idx };
-      ui.refreshPanel();
-    });
-    el.addEventListener('dblclick', () => {
-      ui.selection = null;
-      game.sellItem(idx, npc.id);
-      ui.refreshPanel();
-    });
-    tooltipBind(ui, el, () => itemTooltipHtml(item, { char }));
-  });
-  bindDetailActions(host, ui);
+  bindGridToolbar(host, ui);
+  bindGridCells(host, ui, 'vendor');
+  renderDetail(host, ui, 'vendor');
 }
 
 // ─────────────────────────── Хранилище ───────────────────────────
@@ -812,55 +1074,22 @@ function mountStash(ui: UI, host: HTMLElement): void {
   const char = game.char;
   if (!char) return;
   if (ui.selection && !selectedItem(ui)) ui.selection = null;
-  const selData = selectedItem(ui);
   const body = `<div class="stash-layout">
     <div class="stash-col">
-      <div class="section-title">Хранилище Эха <span class="muted">${char.stash.filter(Boolean).length} / 24</span></div>
-      ${invGridHtml(char.stash, 'stash', ui.selection)}
+      ${sectionHeadHtml(`Хранилище Эха <span class="muted">${char.stash.filter(Boolean).length} / 24</span>`, gridToolsHtml(ui, { target: 'stash' }))}
+      ${invGridHtml(ui, char, char.stash, 'stash', ui.selection)}
     </div>
     <div class="stash-col">
-      <div class="section-title">Инвентарь <span class="muted">${char.inventory.filter(Boolean).length} / 60</span></div>
-      ${invGridHtml(char.inventory, 'inv', ui.selection)}
+      ${sectionHeadHtml(`Инвентарь <span class="muted">${invCountMuted(ui, char)}</span>`, gridToolsHtml(ui, { target: 'inv', filters: true }))}
+      ${invGridHtml(ui, char, char.inventory, 'inv', ui.selection)}
     </div>
   </div>
-  <div class="detail-box">${detailHtml(ui, selData, 'stash')}</div>`;
+  <div class="detail-box"></div>`;
   host.innerHTML = panelShell(ui, 'stash', 'Хранилище', `${charSummary(char)} · предметы сохраняются между сессиями`, body, 'ЛКМ — выбрать · 2×ЛКМ — переместить · Esc — закрыть', 'panel-wide');
   bindShell(host, ui);
-  bindGridTransfer(host, ui, game, char);
-  bindDetailActions(host, ui);
-}
-
-function bindGridTransfer(host: HTMLElement, ui: UI, game: Game, char: CharacterData): void {
-  host.querySelectorAll<HTMLElement>('.inv-cell[data-kind="stash"]').forEach((el) => {
-    const idx = Number(el.dataset.index);
-    const item = char.stash[idx];
-    if (!item) return;
-    el.addEventListener('click', () => {
-      ui.selection = { kind: 'stash', index: idx };
-      ui.refreshPanel();
-    });
-    el.addEventListener('dblclick', () => {
-      ui.selection = null;
-      game.moveFromStash(idx);
-      ui.refreshPanel();
-    });
-    tooltipBind(ui, el, () => itemTooltipHtml(item, { char }));
-  });
-  host.querySelectorAll<HTMLElement>('.inv-cell[data-kind="inv"]').forEach((el) => {
-    const idx = Number(el.dataset.index);
-    const item = char.inventory[idx];
-    if (!item) return;
-    el.addEventListener('click', () => {
-      ui.selection = { kind: 'inv', index: idx };
-      ui.refreshPanel();
-    });
-    el.addEventListener('dblclick', () => {
-      ui.selection = null;
-      game.moveToStash(idx);
-      ui.refreshPanel();
-    });
-    tooltipBind(ui, el, () => itemTooltipHtml(item, { char }));
-  });
+  bindGridToolbar(host, ui);
+  bindGridCells(host, ui, 'stash');
+  renderDetail(host, ui, 'stash');
 }
 
 // ─────────────────────────── Портал Разлома ───────────────────────────
@@ -870,7 +1099,7 @@ function mountPortal(ui: UI, host: HTMLElement): void {
   const char = game.char;
   if (!char) return;
   const depth = Math.max(1, char.riftDepth);
-  const theme = themeForDepth(depth);
+  const theme = game.themeForDepth(depth);
   const boss = bossForDepth(depth);
   const diffBtns = DIFFICULTIES.map(
     (d) => `<button class="diff-btn${d.id === char.difficulty ? ' selected' : ''}" data-diff="${d.id}" style="--diff-color:${d.color}">

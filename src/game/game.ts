@@ -19,13 +19,15 @@ import { InputManager, type InputAction } from '../engine/input';
 import { ZoneView, createPortalVisual, type PortalVisual } from '../engine/zoneView';
 import { generateHub, generateRift, type GenZone } from '../engine/zoneGen';
 import { createCharacter, type CharacterModel } from '../engine/characters';
-import { CELL_SIZE, THEMES, themeForDepth } from '../content/zones';
+import { CELL_SIZE, type ThemeId, type ZoneTheme } from '../content/zones';
+import { DEFAULT_SKIN_ID } from '../content/skins';
 import { NPCS, NPC_MAP, type NpcDef } from '../content/npcs';
 import type { ClassId } from '../types';
 import { CLASSES } from '../content/classes';
 import { DIFFICULTIES, getDifficulty } from '../content/difficulties';
 import { bossForDepth, ENEMIES } from '../content/enemies';
 import { buyPriceFor, computeStats, equipSlotsForKind, sellPriceFor, slotAccepts, xpToNext } from './stats';
+import { compactItems, sortItems, type SortDir, type SortPreset } from './inventory';
 import { getBase, makeStarterGear, rollItem, SLOT_LABELS, RARITY_INFO } from '../content/items';
 import { SKILLS, skillsForClass } from '../content/skills';
 import { Player } from './player';
@@ -132,12 +134,102 @@ export class Game {
     });
 
     settings.onChange(() => this.onSettingsChanged());
+  }
 
+  /** Асинхронная инициализация: загрузка индекса тем, активного скина и стартовой сцены. */
+  async init(): Promise<void> {
+    await this.render.skins.init();
+    try {
+      await this.render.skins.activate(this.settings.value.skin);
+    } catch (err) {
+      console.warn('[game] тема не активирована, используется встроенная', err);
+      await this.render.skins.activate(DEFAULT_SKIN_ID);
+    }
+    if (this.disposed) return;
+    if (this.settings.value.skin !== this.render.skins.activeId) this.settings.set('skin', this.render.skins.activeId);
     this.loadTitleBackdrop();
   }
 
   get fx() {
     return this.render.fx;
+  }
+
+  /** Разрешённая тема зоны с учётом активного скина. */
+  zoneTheme(id: ThemeId): ZoneTheme {
+    return this.render.skins.zoneTheme(id);
+  }
+
+  /** Тема для глубины Разлома с учётом активного скина. */
+  themeForDepth(depth: number): ZoneTheme {
+    return this.render.skins.themeForDepth(depth);
+  }
+
+  private skinSeq = 0;
+
+  /** Переключает тему/скин на лету: догружает GLB, перекрашивает UI и пересобирает 3D-сцену. */
+  async applySkin(id: string): Promise<void> {
+    const seq = ++this.skinSeq;
+    const known = this.render.skins.list().some((s) => s.id === id);
+    const target = known ? id : DEFAULT_SKIN_ID;
+    try {
+      const manifest = await this.render.skins.activate(target);
+      if (seq !== this.skinSeq || this.disposed) return;
+      if (this.settings.value.skin !== manifest.id) this.settings.set('skin', manifest.id);
+      this.rebuildSkinVisuals();
+      this.ui.onSkinChanged();
+      this.audio.play('ui');
+      this.toast(`Тема: ${manifest.name}`, 'info');
+    } catch (err) {
+      console.warn('[game] не удалось применить тему', err);
+      this.toast('Не удалось загрузить тему', 'warn');
+    }
+  }
+
+  private rebuildSkinVisuals(): void {
+    if (!this.zone) return;
+    const { scene, assets } = this.render;
+    const oldNpcs = this.npcs.map((n) => ({ def: n.def, pos: { ...n.pos } }));
+    const oldPortals = this.portalVisuals.map((p) => ({ kind: p.kind, pos: { ...p.pos } }));
+    for (const n of this.npcs) n.model.dispose();
+    this.npcs = [];
+    for (const pv of this.portalVisuals) pv.visual.dispose();
+    this.portalVisuals = [];
+    if (this.zoneView) {
+      this.zoneView.dispose();
+      this.zoneView = null;
+    }
+
+    const theme = this.zoneTheme(this.zone.theme);
+    this.zone.name = theme.name;
+    this.zone.subtitle = theme.subtitle;
+    this.zoneView = new ZoneView(scene, assets, this.zone, theme, this.render.skins);
+    this.render.registerShadowCaster(this.zoneView.root);
+    this.render.applyTheme(theme);
+    this.fx.setAmbient(theme);
+
+    for (const n of oldNpcs) {
+      const palette = this.render.skins.paletteForNpc(n.def.id, n.def.palette);
+      const model = createCharacter(
+        scene,
+        assets,
+        { style: n.def.bodyStyle, palette, weapon: 'none', scale: 1, softBlob: true, skinKey: `npc:${n.def.id}` },
+        `npc_${n.def.id}`,
+        this.render.skins,
+      );
+      model.setPosition(n.pos.x, n.pos.z);
+      this.render.registerShadowCaster(model.root);
+      this.npcs.push({ def: n.def, pos: n.pos, model });
+    }
+    for (const p of oldPortals) {
+      const color = this.render.skins.portalColor(p.kind);
+      const visual = createPortalVisual(scene, assets, p.pos.x, p.pos.z, color);
+      this.render.registerShadowCaster(visual.root);
+      this.portalVisuals.push({ kind: p.kind, pos: p.pos, visual });
+    }
+    this.player?.rebuildModel();
+    for (const e of this.enemies) {
+      if (!e.dead) e.rebuildModel();
+    }
   }
 
   nextEntityId(): number {
@@ -159,7 +251,7 @@ export class Game {
       this.player = null;
     }
     this.char = null;
-    const gen = generateHub();
+    const gen = generateHub(this.zoneTheme('hub'));
     this.loadZone(gen);
     const portal = this.portalVisuals.find((p) => p.kind === 'rift');
     const center = portal ? portal.pos : gen.playerSpawn;
@@ -241,7 +333,7 @@ export class Game {
     const char = this.char;
     const p = this.player;
     if (!char || !p) return;
-    const gen = generateHub();
+    const gen = generateHub(this.zoneTheme('hub'));
     this.loadZone(gen);
     this.rift = null;
     this.activeBoss = null;
@@ -300,27 +392,29 @@ export class Game {
 
     this.portalCast = 0;
     this.zone = gen;
-    this.zoneView = new ZoneView(this.render.scene, this.render.assets, gen);
+    const theme = this.zoneTheme(gen.theme);
+    this.zoneView = new ZoneView(this.render.scene, this.render.assets, gen, theme, this.render.skins);
     this.render.registerShadowCaster(this.zoneView.root);
-    const theme = THEMES[gen.theme];
     this.render.applyTheme(theme);
     this.fx.setAmbient(theme);
 
     for (const g of gen.npcs) {
       const def = NPC_MAP[g.npcId];
       if (!def) continue;
+      const palette = this.render.skins.paletteForNpc(def.id, def.palette);
       const model = createCharacter(
         this.render.scene,
         this.render.assets,
-        { style: def.bodyStyle, palette: def.palette, weapon: 'none', scale: 1, softBlob: true },
+        { style: def.bodyStyle, palette, weapon: 'none', scale: 1, softBlob: true, skinKey: `npc:${def.id}` },
         `npc_${def.id}`,
+        this.render.skins,
       );
       model.setPosition(g.x, g.z);
       this.render.registerShadowCaster(model.root);
       this.npcs.push({ def, pos: { x: g.x, z: g.z }, model });
     }
     for (const sp of gen.portals) {
-      const color = sp.kind === 'rift' ? '#b56bff' : '#5cffb0';
+      const color = this.render.skins.portalColor(sp.kind);
       const visual = createPortalVisual(this.render.scene, this.render.assets, sp.x, sp.z, color);
       this.render.registerShadowCaster(visual.root);
       this.portalVisuals.push({ kind: sp.kind, pos: { x: sp.x, z: sp.z }, visual });
@@ -337,7 +431,7 @@ export class Game {
     if (this.player) this.player.movePath = [];
     const depth = Math.max(1, char.riftDepth);
     const seed = makeSeed();
-    const gen = generateRift(depth, seed);
+    const gen = generateRift(depth, seed, this.themeForDepth(depth));
     this.loadZone(gen);
     p.pos = { ...gen.playerSpawn };
     p.model.setPosition(p.pos.x, p.pos.z);
@@ -446,10 +540,11 @@ export class Game {
 
     const nav = this.zone.nav;
     const exitPos = nav.nearestWalkableWorld(enemy.pos.x + 2.4, enemy.pos.z + 2.0, 7) ?? { ...enemy.pos };
-    const visual = createPortalVisual(this.render.scene, this.render.assets, exitPos.x, exitPos.z, '#5cffb0');
+    const exitColor = this.render.skins.portalColor('exit');
+    const visual = createPortalVisual(this.render.scene, this.render.assets, exitPos.x, exitPos.z, exitColor);
     this.render.registerShadowCaster(visual.root);
     this.portalVisuals.push({ kind: 'exit', pos: exitPos, visual });
-    this.fx.portalBurst(exitPos, '#5cffb0');
+    this.fx.portalBurst(exitPos, exitColor);
     this.audio.play('portal');
     this.audio.setMood('hub');
     this.activeBoss = null;
@@ -1152,16 +1247,22 @@ export class Game {
     return true;
   }
 
-  dropInventoryItem(invIndex: number): void {
+  dropInventoryItem(invIndex: number): boolean {
     const char = this.char;
     const p = this.player;
-    if (!char || !p) return;
+    if (!char || !p) return false;
     const item = char.inventory[invIndex];
-    if (!item) return;
+    if (!item) return false;
+    if (item.locked) {
+      this.toast('Предмет закреплён', 'warn');
+      this.audio.play('deny');
+      return false;
+    }
     char.inventory[invIndex] = null;
     this.loot.dropItemFromInventory(item, p.pos);
     this.audio.play('ui');
     this.onInventoryChanged();
+    return true;
   }
 
   moveToStash(invIndex: number): boolean {
@@ -1222,6 +1323,7 @@ export class Game {
     char.gold -= price;
     stock.splice(stockIndex, 1);
     char.inventory[idx] = item;
+    this.ui.markItemNew(item.uid);
     this.audio.play('shopBuy');
     this.onInventoryChanged();
     return true;
@@ -1234,6 +1336,11 @@ export class Game {
     if (!stock) return false;
     const item = char.inventory[invIndex];
     if (!item) return false;
+    if (item.locked) {
+      this.toast('Предмет закреплён', 'warn');
+      this.audio.play('deny');
+      return false;
+    }
     const price = sellPriceFor(item);
     char.inventory[invIndex] = null;
     char.gold += price;
@@ -1241,6 +1348,63 @@ export class Game {
     this.toast(`Продано: ${item.name} (+${price})`, 'info');
     this.onInventoryChanged();
     return true;
+  }
+
+  /** Сортирует сумку на месте; вызывающий сам перепривязывает выделение и зовёт onInventoryChanged. */
+  sortInventory(preset: SortPreset, dir: SortDir): boolean {
+    if (!this.char) return false;
+    sortItems(this.char.inventory, preset, dir);
+    return true;
+  }
+
+  compactInventory(): boolean {
+    if (!this.char) return false;
+    compactItems(this.char.inventory);
+    return true;
+  }
+
+  sortStash(preset: SortPreset, dir: SortDir): boolean {
+    if (!this.char) return false;
+    sortItems(this.char.stash, preset, dir);
+    return true;
+  }
+
+  compactStash(): boolean {
+    if (!this.char) return false;
+    compactItems(this.char.stash);
+    return true;
+  }
+
+  toggleItemLock(kind: 'inv' | 'stash', index: number): boolean {
+    const char = this.char;
+    if (!char) return false;
+    const item = (kind === 'stash' ? char.stash : char.inventory)[index];
+    if (!item) return false;
+    item.locked = !item.locked;
+    this.audio.play('ui');
+    this.onInventoryChanged();
+    return true;
+  }
+
+  /** Массовая продажа незакреплённых предметов одной редкости (только обычные/магические/редкие). */
+  sellJunk(npcId: string, rarity: 'common' | 'magic' | 'rare'): number {
+    const char = this.char;
+    if (!char || !this.vendorStocks[npcId]) return 0;
+    let count = 0;
+    let total = 0;
+    for (let i = 0; i < char.inventory.length; i++) {
+      const item = char.inventory[i];
+      if (!item || item.locked || item.rarity !== rarity) continue;
+      count++;
+      total += sellPriceFor(item);
+      char.inventory[i] = null;
+    }
+    if (count === 0) return 0;
+    char.gold += total;
+    this.audio.play('shopSell');
+    this.toast(`Продано предметов: ${count} (+${total})`, 'info');
+    this.onInventoryChanged();
+    return count;
   }
 
   onInventoryChanged(): void {
@@ -1263,6 +1427,8 @@ export class Game {
 
   private onSettingsChanged(): void {
     this.ui.onSettingsChanged();
+    const wanted = this.settings.value.skin;
+    if (wanted && wanted !== this.render.skins.activeId) void this.applySkin(wanted);
   }
 
   // ─────────────────────────── HUD-данные ───────────────────────────

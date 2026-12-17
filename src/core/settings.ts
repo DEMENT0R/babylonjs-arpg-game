@@ -10,6 +10,8 @@ export interface Settings {
   damageNumbers: boolean;
   showFps: boolean;
   touchControls: 'auto' | 'on' | 'off';
+  /** Активная тема/скин 3D-объектов и интерфейса. */
+  skin: string;
 }
 
 const KEY = 'riftline_settings_v1';
@@ -24,6 +26,7 @@ export const DEFAULT_SETTINGS: Settings = {
   damageNumbers: true,
   showFps: false,
   touchControls: 'auto',
+  skin: 'neon',
 };
 
 export class SettingsStore {

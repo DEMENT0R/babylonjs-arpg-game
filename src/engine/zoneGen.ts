@@ -1,6 +1,6 @@
 import { NavGrid } from './nav';
 import { Rng, makeSeed } from '../core/rng';
-import { CELL_SIZE, HUB_LAYOUT, THEMES, themeForDepth, type PropKind, type ThemeId } from '../content/zones';
+import { CELL_SIZE, HUB_LAYOUT, THEMES, themeForDepth, type PropKind, type ThemeId, type ZoneTheme } from '../content/zones';
 import { NPCS } from '../content/npcs';
 import { ENEMIES } from '../content/enemies';
 import type { Vec2 } from '../types';
@@ -142,10 +142,10 @@ function generateProps(
   return props;
 }
 
-export function generateHub(): GenZone {
+export function generateHub(themeOverride?: ZoneTheme): GenZone {
   const nav = new NavGrid(HUB_LAYOUT.width, HUB_LAYOUT.height, CELL_SIZE);
   for (const r of HUB_LAYOUT.rooms) carveRoom(nav, r.x1, r.z1, r.x2, r.z2);
-  const theme = THEMES.hub;
+  const theme = themeOverride ?? THEMES.hub;
   const startRoom: GenRoom = {
     x1: HUB_LAYOUT.rooms[0].x1,
     z1: HUB_LAYOUT.rooms[0].z1,
@@ -191,9 +191,9 @@ export function generateHub(): GenZone {
   };
 }
 
-export function generateRift(depth: number, seed = makeSeed()): GenZone {
+export function generateRift(depth: number, seed = makeSeed(), themeOverride?: ZoneTheme): GenZone {
   const rng = new Rng(seed);
-  const theme = themeForDepth(depth);
+  const theme = themeOverride ?? themeForDepth(depth);
   const size = 40;
   const nav = new NavGrid(size, size, CELL_SIZE);
   const rooms: GenRoom[] = [];

@@ -105,6 +105,7 @@ export function itemTooltipHtml(item: Item, opts: TooltipOpts = {}): string {
   }
   html += `<div class="tt-divider"></div>`;
   const bits: string[] = [`<span>${info.label}</span>`];
+  if (item.locked) bits.push('<span>Закреплён</span>');
   if (opts.buyPrice !== undefined) bits.push(`<span class="tt-price">Цена: ${opts.buyPrice} золота</span>`);
   else bits.push(`<span class="tt-price">Продажа: ${item.sellPrice} золота</span>`);
   html += `<div class="tt-foot">${bits.join(' · ')}</div>`;

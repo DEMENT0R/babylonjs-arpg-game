@@ -56,14 +56,24 @@ export class Player {
       game.render.assets,
       {
         style: this.def.bodyStyle,
-        palette: this.def.palette,
+        palette: game.render.skins.paletteForClass(data.classId, this.def.palette),
         weapon: WEAPON_VISUALS[this.def.startingWeaponBase] ?? 'blade',
         weaponColor: this.def.weaponColor,
         scale: 1.1,
+        skinKey: `class:${data.classId}`,
       },
       `player_${data.classId}`,
+      game.render.skins,
     );
     game.render.registerShadowCaster(this.model.root);
+  }
+
+  /** Пересобирает 3D-модель под текущую тему, сохраняя позицию и состояние. */
+  rebuildModel(): void {
+    this.model.rebuild({
+      palette: this.game.render.skins.paletteForClass(this.data.classId, this.def.palette),
+    });
+    this.game.render.registerShadowCaster(this.model.root);
   }
 
   spawnAt(pos: Vec2): void {

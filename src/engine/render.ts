@@ -23,6 +23,7 @@ import type { ZoneTheme } from '../content/zones';
 import type { Vec2 } from '../types';
 import { SharedAssets } from './textures';
 import { Fx } from './fx';
+import { SkinManager } from './skins';
 
 export type CameraMode = 'follow' | 'orbit';
 
@@ -35,6 +36,7 @@ export class RenderScene {
   readonly camera: ArcRotateCamera;
   readonly assets: SharedAssets;
   readonly fx: Fx;
+  readonly skins: SkinManager;
   readonly canvas: HTMLCanvasElement;
 
   private readonly settings: SettingsStore;
@@ -100,6 +102,7 @@ export class RenderScene {
 
     this.assets = new SharedAssets(this.scene);
     this.fx = new Fx(this.scene, this.assets);
+    this.skins = new SkinManager(this.scene);
 
     this.applyQuality(settings.value.quality);
     settings.onChange(() => {
@@ -371,6 +374,7 @@ export class RenderScene {
     this.shadowGen = null;
     this.glowLayer?.dispose();
     this.fx.clear();
+    this.skins.dispose();
     this.scene.dispose();
     this.engine.dispose();
   }

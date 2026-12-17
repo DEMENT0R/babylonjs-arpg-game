@@ -141,18 +141,21 @@ export class Enemy {
       this.name = this.def.name;
     }
 
+    const palette = game.render.skins.paletteForEnemy(this.def.id, this.def.palette);
     this.model = createCharacter(
       game.render.scene,
       game.render.assets,
       {
         style: MODEL_TO_STYLE[this.def.model],
-        palette: this.def.palette,
+        palette,
         weapon: MODEL_TO_WEAPON[this.def.model],
-        weaponColor: this.def.palette.accent,
+        weaponColor: palette.accent,
         scale: this.scale,
         softBlob: true,
+        skinKey: `enemy:${this.def.id}`,
       },
       `enemy_${this.def.id}_${this.uid}`,
+      game.render.skins,
     );
     this.model.setPosition(this.pos.x, this.pos.z);
     game.render.registerShadowCaster(this.model.root);
@@ -642,6 +645,13 @@ export class Enemy {
     }
     this.sfx('portal', { rate: 0.82, vol: 0.85 });
     this.game.toast(`${this.name} призывает подмогу!`, 'warn');
+  }
+
+  /** Пересобирает модель врага под текущую тему, не сбрасывая бой и ауру. */
+  rebuildModel(): void {
+    const palette = this.game.render.skins.paletteForEnemy(this.def.id, this.def.palette);
+    this.model.rebuild({ palette, weaponColor: palette.accent });
+    this.game.render.registerShadowCaster(this.model.root);
   }
 
   cleanup(): void {

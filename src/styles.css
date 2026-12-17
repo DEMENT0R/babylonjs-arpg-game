@@ -1500,6 +1500,51 @@ button {
   color: #cdb88c;
   font-weight: 600;
 }
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin-bottom: 8px;
+}
+.section-head .section-title {
+  margin: 0;
+}
+.grid-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.mini-select {
+  height: 24px;
+  max-width: 130px;
+  padding: 0 4px;
+  font: 11.5px var(--font-ui);
+  color: #d8cbb2;
+  cursor: pointer;
+  pointer-events: auto;
+  background: rgba(10, 11, 15, 0.85);
+  border: 1px solid #4a3d29;
+  border-radius: 2px;
+  outline: none;
+}
+.mini-select:hover,
+.mini-select:focus {
+  border-color: #8d7550;
+}
+.btn.mini {
+  gap: 4px;
+  padding: 3px 8px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+.btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+  pointer-events: none;
+}
 
 /* Редкости */
 .rarity-common {
@@ -1648,20 +1693,27 @@ button {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 200px;
   gap: 14px;
-  align-items: start;
-  min-height: 120px;
+  align-items: stretch;
+  height: 300px;
   padding: 10px 12px;
   background: rgba(4, 5, 8, 0.45);
   border: 1px solid rgba(201, 164, 92, 0.18);
   border-radius: 2px;
 }
+.detail-tooltip {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-gutter: stable;
+}
 .detail-empty {
   grid-column: 1 / -1;
+  align-self: stretch;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  min-height: 96px;
   font-size: 13px;
   color: #817867;
 }
@@ -1682,6 +1734,47 @@ button {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.cell-badge {
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  font-size: 8.5px;
+  line-height: 1;
+  pointer-events: none;
+  text-shadow: 0 1px 2px #000;
+}
+.cell-badge.up {
+  color: #62e38a;
+}
+.cell-badge.down {
+  color: #ff6b5e;
+}
+.cell-lock {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  display: flex;
+  color: #ffd24a;
+  pointer-events: none;
+}
+.cell-lock svg {
+  width: 10px;
+  height: 10px;
+  filter: drop-shadow(0 1px 1px #000);
+}
+.cell-new {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  pointer-events: none;
+  background: #62e38a;
+  border-radius: 50%;
+  box-shadow: 0 0 5px #62e38a;
 }
 
 /* Персонаж */
@@ -2939,6 +3032,11 @@ button {
   }
   .detail-box {
     grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .detail-tooltip {
+    overflow: visible;
+    padding-right: 0;
   }
   .panel {
     max-height: 96vh;
@@ -3156,4 +3254,138 @@ button {
   .cd-facts {
     grid-template-columns: 1fr;
   }
+}
+
+/* ─────────────────────────── Темы и скины ─────────────────────────── */
+
+html[data-skin] .title-kicker {
+  color: var(--skin-accent, #c9a45c);
+}
+
+.set-section-wide {
+  grid-column: 1 / -1;
+}
+.skin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px;
+}
+.skin-card {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  padding: 10px 12px;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+  pointer-events: auto;
+  background: linear-gradient(150deg, rgba(30, 31, 40, 0.92), rgba(9, 10, 14, 0.95));
+  border: 1px solid #3c352b;
+  border-radius: 3px;
+  transition: border-color 0.15s, transform 0.1s, box-shadow 0.15s;
+}
+.skin-card:hover:not(:disabled) {
+  border-color: var(--skin-a, #c9a45c);
+  transform: translateY(-1px);
+}
+.skin-card.selected {
+  border-color: var(--skin-a, var(--gold-bright));
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7), 0 0 18px color-mix(in srgb, var(--skin-a, #c9a45c) 30%, transparent);
+}
+.skin-card:disabled {
+  cursor: wait;
+  opacity: 0.62;
+}
+.skin-card.loading {
+  opacity: 0.85;
+}
+.skin-swatch {
+  flex: none;
+  width: 54px;
+  min-height: 74px;
+  border-radius: 2px;
+  background:
+    radial-gradient(circle at 50% 28%, var(--skin-a, #c9a45c) 0%, transparent 42%),
+    linear-gradient(160deg, var(--skin-b, #0b0d13) 20%, #050608 100%);
+  border: 1px solid color-mix(in srgb, var(--skin-a, #c9a45c) 50%, #1a1712);
+  box-shadow: inset 0 0 14px rgba(0, 0, 0, 0.8);
+}
+.skin-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.skin-info b {
+  font-family: var(--font-head);
+  font-size: 16px;
+  letter-spacing: 0.04em;
+  color: #f0e2c6;
+}
+.skin-info small {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #a89e8b;
+}
+.skin-info em {
+  margin-top: auto;
+  font-size: 10.5px;
+  font-style: normal;
+  letter-spacing: 0.03em;
+  color: #7f7768;
+}
+.skin-active {
+  position: absolute;
+  top: 7px;
+  right: 9px;
+  padding: 1px 6px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #1c1307;
+  background: var(--skin-a, #c9a45c);
+  border-radius: 2px;
+}
+
+/* Пепельный Завет: тёплые пергаментные тона и кованое дерево вместо холодного неона. */
+html[data-skin="ashen"] body,
+html[data-skin="ashen"] #renderCanvas {
+  background: #080504;
+}
+html[data-skin="ashen"] .screen-title {
+  background: linear-gradient(90deg, rgba(8, 5, 3, 0.96) 0%, rgba(11, 7, 4, 0.84) 38%, rgba(11, 7, 4, 0.38) 68%, rgba(11, 7, 4, 0.04) 100%);
+}
+html[data-skin="ashen"] .panel {
+  background: linear-gradient(170deg, #1d1610 0%, #120d09 45%, #070504 100%);
+  border-color: #7a5630;
+}
+html[data-skin="ashen"] .panel-head {
+  background: linear-gradient(180deg, rgba(98, 60, 26, 0.4), rgba(0, 0, 0, 0));
+  border-bottom-color: rgba(205, 154, 74, 0.28);
+}
+html[data-skin="ashen"] .btn,
+html[data-skin="ashen"] .skin-card {
+  background: linear-gradient(180deg, #2e251c 0%, #18120c 55%, #0c0806 100%);
+  border-color: #6f5030;
+}
+html[data-skin="ashen"] .btn.primary {
+  background: linear-gradient(180deg, #6b3b17 0%, #3d1e0c 55%, #1f0e06 100%);
+  border-color: #c08a42;
+}
+html[data-skin="ashen"] .minimap-frame {
+  background: linear-gradient(145deg, #322518, #100b08);
+  border-color: #7d5a32;
+}
+html[data-skin="ashen"] .orb {
+  border-color: #7c5d37;
+}
+html[data-skin="ashen"] .hud-menu-btn:hover {
+  border-color: #c08a42;
+}
+html[data-skin="ashen"] .game-title {
+  background: linear-gradient(180deg, #fff1cf 0%, #e8b85c 42%, #a8461f 76%, #641d0e 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
 }

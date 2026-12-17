@@ -1,6 +1,8 @@
 import {
   Color3,
   FresnelParameters,
+  type AnimationGroup,
+  type Material,
   Mesh,
   MeshBuilder,
   Scene,
@@ -9,7 +11,9 @@ import {
   Vector3,
 } from '@babylonjs/core';
 import type { ClassPalette } from '../content/classes';
+import type { CharacterAnimationKey } from '../content/skins';
 import type { SharedAssets } from './textures';
+import type { CharacterVisual, LitMaterial, SkinManager } from './skins';
 
 export type CharacterStyle = 'heavy' | 'robed' | 'cloaked' | 'armored' | 'humanoid' | 'hound' | 'cultist' | 'brute' | 'boss' | 'minion';
 export type WeaponVisual = 'hammer' | 'blade' | 'rifle' | 'focus' | 'gauntlets' | 'enemy' | 'boss' | 'none';
@@ -21,6 +25,8 @@ export interface CharacterOpts {
   weaponColor?: string;
   scale?: number;
   softBlob?: boolean;
+  /** Ключ скина: `class:breacher`, `enemy:hound`, `npc:marra`. */
+  skinKey?: string;
 }
 
 interface MatOpts {
@@ -121,19 +127,28 @@ interface SpinItem {
 
 export class CharacterModel {
   readonly root: TransformNode;
-  readonly rig: TransformNode;
+  rig!: TransformNode;
   moving = 0;
-  readonly height: number;
+  height: number;
 
   private readonly scene: Scene;
-  private readonly mats: StandardMaterial[] = [];
-  private readonly flashMats: { mat: StandardMaterial; base: Color3 }[] = [];
-  private readonly pulseMats: { mat: StandardMaterial; base: Color3; amp: number; speed: number; phase: number }[] = [];
+  private readonly assets: SharedAssets;
+  private opts: CharacterOpts;
+  private readonly modelName: string;
+  private readonly skin?: SkinManager;
+  private readonly mats: Material[] = [];
+  private readonly flashMats: { mat: LitMaterial; base: Color3 }[] = [];
+  private readonly pulseMats: { mat: LitMaterial; base: Color3; amp: number; speed: number; phase: number }[] = [];
   private readonly spinners: SpinItem[] = [];
-  private readonly arms: { l: TransformNode; r: TransformNode };
-  private readonly legs: { l: TransformNode; r: TransformNode; bl?: TransformNode; br?: TransformNode };
+  private arms!: { l: TransformNode; r: TransformNode };
+  private legs!: { l: TransformNode; r: TransformNode; bl?: TransformNode; br?: TransformNode };
   private head?: TransformNode;
   private cape?: Mesh;
+  private blobMesh: Mesh | null = null;
+  private modelVisual: CharacterVisual | null = null;
+  private visualKind: 'procedural' | 'model' = 'procedural';
+  private animByKey: Partial<Record<CharacterAnimationKey, AnimationGroup>> = {};
+  private animCurrent: CharacterAnimationKey | '' = '';
   private capeBaseX = 0;
   private hunch = 0;
   private baseArmLX = 0;
@@ -147,15 +162,73 @@ export class CharacterModel {
   private idleSeed = Math.random() * 10;
   private idleT = 0;
 
-  constructor(scene: Scene, assets: SharedAssets, opts: CharacterOpts, name = 'chr') {
+  constructor(scene: Scene, assets: SharedAssets, opts: CharacterOpts, name = 'chr', skin?: SkinManager) {
     this.scene = scene;
+    this.assets = assets;
+    this.opts = opts;
+    this.modelName = name;
+    this.skin = skin;
+    this.height = 1.9 * (opts.scale ?? 1);
     this.root = new TransformNode(`${name}_root`, scene);
+    this.buildVisual();
+  }
+
+  /** Пересоздаёт визуал на месте (например, после смены темы/скина). */
+  rebuild(update?: Partial<CharacterOpts>): void {
+    if (update) this.opts = { ...this.opts, ...update };
+    this.buildVisual();
+  }
+
+  private buildVisual(): void {
+    const { scene, opts, modelName: name, assets } = this;
+    this.clearVisual();
+    const scale = opts.scale ?? 1;
+    this.root.scaling.setAll(scale);
+
+    // Мягкая тень-пятно под персонажем.
+    const blobSize = opts.softBlob ? (opts.style === 'hound' ? 1.5 : 1.25) : 2.0;
+    const blob = MeshBuilder.CreatePlane(`${name}_blob`, { size: blobSize }, scene);
+    blob.parent = this.root;
+    blob.rotation.x = Math.PI / 2;
+    blob.position.y = opts.softBlob ? 0.035 : 0.03;
+    blob.material = opts.softBlob ? assets.blobSoftMat : assets.blobMat;
+    blob.isPickable = false;
+    this.blobMesh = blob;
+
     this.rig = new TransformNode(`${name}_rig`, scene);
     this.rig.parent = this.root;
-    const scale = opts.scale ?? 1;
+    this.arms = { l: new TransformNode(`${name}_armL`, scene), r: new TransformNode(`${name}_armR`, scene) };
+    this.legs = { l: new TransformNode(`${name}_legL`, scene), r: new TransformNode(`${name}_legR`, scene) };
+    this.arms.l.parent = this.rig;
+    this.arms.r.parent = this.rig;
+    this.legs.l.parent = this.rig;
+    this.legs.r.parent = this.rig;
+
+    // Внешняя тема может подменить модель на GLB из Blender.
+    const visual = this.skin?.createCharacterVisual(
+      {
+        skinKey: opts.skinKey,
+        style: opts.style,
+        palette: opts.palette,
+        weaponColor: opts.weaponColor,
+        name,
+      },
+      this.rig,
+    );
+    if (visual) {
+      this.visualKind = 'model';
+      this.modelVisual = visual;
+      this.mats.push(...visual.materials);
+      this.flashMats.push(...visual.flashMats);
+      this.pulseMats.push(...visual.pulseMats);
+      this.animByKey = visual.animations;
+      this.height = visual.height * scale;
+      return;
+    }
+
+    this.visualKind = 'procedural';
     const p = opts.palette;
     const weaponColor = opts.weaponColor ?? p.accent;
-
     const body = this.reg(makeMat(scene, `${name}_body`, p.body, { fresnel: p.accent, fresnelBias: 0.07, fresnelPower: 2.6 }));
     const dark = this.reg(makeMat(scene, `${name}_dark`, p.bodyDark, { fresnel: p.accent, fresnelBias: 0.04, fresnelPower: 3.2 }));
     const accent = this.reg(makeMat(scene, `${name}_accent`, p.accent, { emissive: p.accent, emissiveStrength: 1.9 }));
@@ -167,30 +240,6 @@ export class CharacterModel {
     this.pulseMats.push({ mat: accent, base: accent.emissiveColor.clone(), amp: 0.22, speed: 2.6, phase: this.idleSeed });
     this.pulseMats.push({ mat: eye, base: eye.emissiveColor.clone(), amp: 0.15, speed: 3.4, phase: this.idleSeed + 1.2 });
 
-    // Мягкая тень-пятно под персонажем.
-    if (opts.softBlob) {
-      const soft = MeshBuilder.CreatePlane(`${name}_blob`, { size: opts.style === 'hound' ? 1.5 : 1.25 }, scene);
-      soft.parent = this.root;
-      soft.rotation.x = Math.PI / 2;
-      soft.position.y = 0.035;
-      soft.material = assets.blobSoftMat;
-      soft.isPickable = false;
-    } else {
-      const blob = MeshBuilder.CreatePlane(`${name}_blob`, { size: 2.0 }, scene);
-      blob.parent = this.root;
-      blob.rotation.x = Math.PI / 2;
-      blob.position.y = 0.03;
-      blob.material = assets.blobMat;
-      blob.isPickable = false;
-    }
-
-    this.arms = { l: new TransformNode(`${name}_armL`, scene), r: new TransformNode(`${name}_armR`, scene) };
-    this.legs = { l: new TransformNode(`${name}_legL`, scene), r: new TransformNode(`${name}_legR`, scene) };
-    this.arms.l.parent = this.rig;
-    this.arms.r.parent = this.rig;
-    this.legs.l.parent = this.rig;
-    this.legs.r.parent = this.rig;
-
     const ctx: BuildCtx = { scene, rig: this.rig, body, dark, accent, skin, metal, eye, cloak: cloakMat, weaponColor, p, detail: true };
     let height = 1.9;
     if (opts.style === 'hound') {
@@ -200,13 +249,40 @@ export class CharacterModel {
       height = this.buildHumanoid(ctx, opts);
     }
     this.height = height * scale;
-    this.root.scaling.setAll(scale);
-
     this.baseArmLX = this.arms.l.rotation.x;
     this.baseArmRX = this.arms.r.rotation.x;
     this.baseArmLZ = this.arms.l.rotation.z;
     this.baseArmRZ = this.arms.r.rotation.z;
     if (this.cape) this.capeBaseX = this.cape.rotation.x;
+  }
+
+  private clearVisual(): void {
+    const ownedByVisual = this.modelVisual !== null;
+    if (this.modelVisual) {
+      this.modelVisual.dispose();
+      this.modelVisual = null;
+    }
+    if (this.rig) this.rig.dispose(false, false);
+    if (this.blobMesh) {
+      this.blobMesh.dispose();
+      this.blobMesh = null;
+    }
+    if (!ownedByVisual) for (const m of this.mats) m.dispose();
+    this.mats.length = 0;
+    this.flashMats.length = 0;
+    this.pulseMats.length = 0;
+    this.spinners.length = 0;
+    this.animByKey = {};
+    this.animCurrent = '';
+    this.head = undefined;
+    this.cape = undefined;
+    this.visualKind = 'procedural';
+    this.hunch = 0;
+    this.capeBaseX = 0;
+    this.baseArmLX = 0;
+    this.baseArmRX = 0;
+    this.baseArmLZ = 0;
+    this.baseArmRZ = 0;
   }
 
   private reg(m: StandardMaterial): StandardMaterial {
@@ -752,7 +828,8 @@ export class CharacterModel {
   }
 
   update(dt: number): void {
-    const moving = this.moving > 0.05 ? 1 : 0;
+    const movingNow = this.moving > 0.05;
+    const moving = movingNow ? 1 : 0;
     this.idleT += dt;
     this.walkPhase += dt * 9.2 * this.moving;
     this.attackT = Math.max(0, this.attackT - dt);
@@ -772,48 +849,66 @@ export class CharacterModel {
       cast = Math.sin(t * Math.PI);
     }
 
-    const swing = Math.sin(this.walkPhase) * 0.55 * moving;
-    const isHound = this.legs.bl !== undefined;
-    this.legs.l.rotation.x = isHound ? swing * 0.9 : swing;
-    this.legs.r.rotation.x = isHound ? -swing * 0.9 : -swing;
-    if (this.legs.bl) {
-      this.legs.bl.rotation.x = -swing * 0.9;
-      this.legs.br!.rotation.x = swing * 0.9;
+    if (this.visualKind === 'model') {
+      this.updateModelAnimation(movingNow);
+    } else {
+      const swing = Math.sin(this.walkPhase) * 0.55 * moving;
+      const isHound = this.legs.bl !== undefined;
+      this.legs.l.rotation.x = isHound ? swing * 0.9 : swing;
+      this.legs.r.rotation.x = isHound ? -swing * 0.9 : -swing;
+      if (this.legs.bl) {
+        this.legs.bl.rotation.x = -swing * 0.9;
+        this.legs.br!.rotation.x = swing * 0.9;
+      }
+
+      // Руки: базовая поза + шаг + замах/каст.
+      this.arms.l.rotation.x = this.baseArmLX - swing * 0.48 + cast * 1.35 + atk * 0.45;
+      this.arms.r.rotation.x = this.baseArmRX + swing * 0.42 + cast * 1.35 + atk * 2.2 - atkBack * 0.8;
+      this.arms.l.rotation.z = this.baseArmLZ - cast * 0.18;
+      this.arms.r.rotation.z = this.baseArmRZ + cast * 0.18;
+
+      if (this.head) {
+        this.head.rotation.y = Math.sin(this.idleT * 0.9 + this.idleSeed) * 0.14 * (1 - moving);
+        this.head.rotation.x = -this.hunch * 0.5 + cast * -0.18 + atk * -0.12;
+      }
+      if (this.cape) {
+        this.cape.rotation.x = this.capeBaseX - moving * 0.16 - Math.sin(this.walkPhase) * 0.05 * moving - atk * 0.25;
+      }
+      for (const sp of this.spinners) {
+        if (sp.speed === 0) continue;
+        sp.node.rotation[sp.axis] += dt * sp.speed;
+      }
+
+      // Пружина шага, наклон и покачивание.
+      const bob = moving ? Math.abs(Math.sin(this.walkPhase)) * 0.05 : Math.sin(this.idleT * 1.8 + this.idleSeed) * 0.013;
+      this.rig.position.y = bob;
+      this.rig.rotation.x = this.hunch + 0.065 * moving + atk * 0.2 - atkBack * 0.08;
+      this.rig.rotation.z = Math.sin(this.walkPhase) * 0.025 * moving;
     }
 
-    // Руки: базовая поза + шаг + замах/каст.
-    this.arms.l.rotation.x = this.baseArmLX - swing * 0.48 + cast * 1.35 + atk * 0.45;
-    this.arms.r.rotation.x = this.baseArmRX + swing * 0.42 + cast * 1.35 + atk * 2.2 - atkBack * 0.8;
-    this.arms.l.rotation.z = this.baseArmLZ - cast * 0.18;
-    this.arms.r.rotation.z = this.baseArmRZ + cast * 0.18;
-
-    if (this.head) {
-      this.head.rotation.y = Math.sin(this.idleT * 0.9 + this.idleSeed) * 0.14 * (1 - moving);
-      this.head.rotation.x = -this.hunch * 0.5 + cast * -0.18 + atk * -0.12;
-    }
-    if (this.cape) {
-      this.cape.rotation.x = this.capeBaseX - moving * 0.16 - Math.sin(this.walkPhase) * 0.05 * moving - atk * 0.25;
-    }
-    for (const sp of this.spinners) {
-      if (sp.speed === 0) continue;
-      sp.node.rotation[sp.axis] += dt * sp.speed;
-    }
     for (const pm of this.pulseMats) {
       const k = 1 + pm.amp * Math.sin(this.idleT * pm.speed + pm.phase);
       pm.mat.emissiveColor = pm.base.scale(k);
     }
-
-    // Пружина шага, наклон и покачивание.
-    const bob = moving ? Math.abs(Math.sin(this.walkPhase)) * 0.05 : Math.sin(this.idleT * 1.8 + this.idleSeed) * 0.013;
-    this.rig.position.y = bob;
-    this.rig.rotation.x = this.hunch + 0.065 * moving + atk * 0.2 - atkBack * 0.08;
-    this.rig.rotation.z = Math.sin(this.walkPhase) * 0.025 * moving;
 
     const flashAmt = this.flashT > 0 ? this.flashT / 0.14 : 0;
     for (const fm of this.flashMats) {
       if (flashAmt > 0) fm.mat.emissiveColor = Color3.Lerp(fm.base, Color3.White(), flashAmt * 0.85);
       else fm.mat.emissiveColor.copyFrom(fm.base);
     }
+  }
+
+  private updateModelAnimation(moving: boolean): void {
+    const want: CharacterAnimationKey = this.attackT > 0 ? 'attack' : this.castT > 0 ? 'cast' : moving ? 'walk' : 'idle';
+    if (want === this.animCurrent) return;
+    this.animCurrent = want;
+    for (const key of ['idle', 'walk', 'attack', 'cast'] as CharacterAnimationKey[]) this.animByKey[key]?.stop();
+    const group = this.animByKey[want] ?? this.animByKey.idle;
+    if (!group) return;
+    if (want === 'attack') group.start(false, 1.9);
+    else if (want === 'cast') group.start(false, 1.55);
+    else if (want === 'walk') group.start(true, 1.12);
+    else group.start(true, 1.0);
   }
 
   /** Поворот модели к направлению движения (0 — +Z). */
@@ -827,9 +922,14 @@ export class CharacterModel {
   }
 
   dispose(): void {
-    this.root.dispose(false, false);
-    for (const m of this.mats) m.dispose();
+    const ownedByVisual = this.modelVisual !== null;
+    if (this.modelVisual) {
+      this.modelVisual.dispose();
+      this.modelVisual = null;
+    }
+    if (!ownedByVisual) for (const m of this.mats) m.dispose();
     this.mats.length = 0;
+    this.root.dispose(false, false);
   }
 }
 
@@ -848,8 +948,8 @@ interface BuildCtx {
   detail: boolean;
 }
 
-export function createCharacter(scene: Scene, assets: SharedAssets, opts: CharacterOpts, name?: string): CharacterModel {
-  return new CharacterModel(scene, assets, opts, name);
+export function createCharacter(scene: Scene, assets: SharedAssets, opts: CharacterOpts, name?: string, skin?: SkinManager): CharacterModel {
+  return new CharacterModel(scene, assets, opts, name, skin);
 }
 
 export function lookAtVector(from: Vector3, to: Vector3): number {
