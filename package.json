@@ -1,7 +1,7 @@
 {
   "name": "babylonjs-arpg-game",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.2.1",
   "type": "module",
   "description": "Разлом — Diablo 3-подобная ARPG в современном сеттинге на Babylon.js",
   "scripts": {
