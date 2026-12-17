@@ -153,6 +153,10 @@ export interface CharacterData {
   deaths: number;
   riftsClosed: number;
   bestRiftDepth: number;
+  /** Очки, вложенные в характеристики сверх базового роста уровня. */
+  attributeAlloc: Record<MainStat, number>;
+  /** Вложенные очки навыков: ключ — id активного навыка или пассивного узла. */
+  skillRanks: Record<string, number>;
 }
 
 export interface SaveData {

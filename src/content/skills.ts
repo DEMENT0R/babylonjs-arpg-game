@@ -1,7 +1,13 @@
-import type { ClassId, Vec2 } from '../types';
+import type { CharacterData, ClassId, Vec2 } from '../types';
 import type { Game } from '../game/game';
 import type { Player } from '../game/player';
 import type { Combat } from '../game/combat';
+
+export const SKILL_EXTRA_RANK_MAX = 4;
+export const SKILL_RANK_MAX = 1 + SKILL_EXTRA_RANK_MAX;
+export const SKILL_RANK_DAMAGE_PCT = 12;
+export const SKILL_RANK_COST_PCT = 4;
+export const SKILL_RANK_CD_PCT = 4;
 
 export interface CastContext {
   game: Game;
@@ -573,6 +579,45 @@ export const SKILLS: Record<string, SkillDef> = {
 
 export function skillsForClass(classId: ClassId): SkillDef[] {
   return Object.values(SKILLS).filter((s) => s.classId === classId);
+}
+
+/** Дополнительные ранги активного навыка (0..4), купленные за очки навыков. */
+export function skillExtraRank(char: CharacterData | null | undefined, skillId: string): number {
+  const raw = char?.skillRanks?.[skillId] ?? 0;
+  return Math.max(0, Math.min(SKILL_EXTRA_RANK_MAX, Math.floor(Number(raw) || 0)));
+}
+
+export function skillEffectiveRank(char: CharacterData | null | undefined, skillId: string): number {
+  return 1 + skillExtraRank(char, skillId);
+}
+
+export function skillRankDamageMult(char: CharacterData | null | undefined, skillId: string): number {
+  return 1 + (SKILL_RANK_DAMAGE_PCT / 100) * skillExtraRank(char, skillId);
+}
+
+export function skillEffectiveCost(skill: SkillDef, extraRank: number): number {
+  if (skill.cost <= 0) return 0;
+  return Math.max(1, Math.round(skill.cost * (1 - (SKILL_RANK_COST_PCT / 100) * extraRank)));
+}
+
+export function skillEffectiveCooldown(skill: SkillDef, extraRank: number): number {
+  if (skill.cooldown <= 0) return 0;
+  return skill.cooldown * (1 - (SKILL_RANK_CD_PCT / 100) * extraRank);
+}
+
+export function skillEffectiveGain(skill: SkillDef, extraRank: number): number {
+  if (skill.gain <= 0) return 0;
+  return skill.basic ? skill.gain + extraRank : skill.gain;
+}
+
+/** Краткая строка текущих бонусов ранга для карточек и тултипов. */
+export function skillRankBonusText(skill: SkillDef, extraRank: number): string {
+  if (extraRank <= 0) return 'Базовый ранг';
+  const parts: string[] = [`+${extraRank * SKILL_RANK_DAMAGE_PCT}% урона`];
+  if (skill.cost > 0) parts.push(`−${extraRank * SKILL_RANK_COST_PCT}% стоимости`);
+  if (!skill.basic && skill.cooldown > 0) parts.push(`−${extraRank * SKILL_RANK_CD_PCT}% отката`);
+  if (skill.basic && skill.gain > 0) parts.push(`+${extraRank} к восстановлению ресурса`);
+  return parts.join(' · ');
 }
 
 export function getSkill(id: string): SkillDef {

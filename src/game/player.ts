@@ -1,11 +1,12 @@
 import type { ActiveBuff, BuffMods, CharacterData, DerivedStats, Vec2 } from '../types';
 import { clamp, norm2 } from '../types';
 import { CLASSES, type ClassDef } from '../content/classes';
-import { SKILLS, type SkillDef } from '../content/skills';
+import { SKILLS, type SkillDef, skillEffectiveCost, skillEffectiveCooldown, skillEffectiveGain, skillExtraRank, skillRankDamageMult } from '../content/skills';
 import { computeStats } from './stats';
 import type { Game } from './game';
 import type { Enemy } from './enemy';
 import { createCharacter, type CharacterModel, type WeaponVisual } from '../engine/characters';
+import { POTION_BASE_CD, POTION_BASE_HEAL, POTION_KILLS_PER_CHARGE, POTION_MAX_CHARGES } from '../core/gameplay';
 
 const WEAPON_VISUALS: Record<string, WeaponVisual> = {
   w_hammer: 'hammer',
@@ -33,6 +34,9 @@ export class Player {
   castLock = 0;
   evadeCd = 0;
   potionCd = 0;
+  potionCharges = POTION_MAX_CHARGES;
+  potionKillProgress = 0;
+  private potionDenyToastAt = -10;
   buffs: ActiveBuff[] = [];
   movePath: Vec2[] = [];
   moveTarget: Vec2 | null = null;
@@ -303,10 +307,13 @@ export class Player {
     } else if ((this.cooldowns[skill.id] ?? 0) > 0) {
       return false;
     }
-    if (this.resource < skill.cost) {
+    if (this.resource < skillEffectiveCost(skill, skillExtraRank(this.data, skill.id))) {
       if (!silent) this.game.notifyNoResource();
       return false;
     }
+    const extraRank = skillExtraRank(this.data, skill.id);
+    const cost = skillEffectiveCost(skill, extraRank);
+    const gain = skillEffectiveGain(skill, extraRank);
     const dx = aimPoint.x - this.pos.x;
     const dz = aimPoint.z - this.pos.z;
     const d = Math.hypot(dx, dz);
@@ -314,19 +321,19 @@ export class Player {
     this.facing = dir;
     this.faceLockT = 0.2;
 
-    this.resource = clamp(this.resource - skill.cost + skill.gain, 0, this.stats.resourceMax);
+    this.resource = clamp(this.resource - cost + gain, 0, this.stats.resourceMax);
     const bm = this.buffMods();
     if (skill.basic) {
       this.attackTimer = 0.56 / Math.max(0.4, this.stats.attackSpeed * bm.attackSpeedMult);
     } else {
-      const cd = skill.cooldown * (1 - this.stats.cooldownReduction);
+      const cd = skillEffectiveCooldown(skill, extraRank) * (1 - this.stats.cooldownReduction);
       this.cooldowns[skill.id] = Math.max(0.15, cd);
       this.castLock = 0.1;
     }
     if (skill.tags.includes('melee')) this.model.playAttack();
     else this.model.playCast();
 
-    this.game.combat.setCastTags(skill.tags);
+    this.game.combat.setCastContext(skill.tags, skillRankDamageMult(this.data, skill.id));
     try {
       skill.cast({
         game: this.game,
@@ -337,7 +344,7 @@ export class Player {
         aimPoint,
       });
     } finally {
-      this.game.combat.clearCastTags();
+      this.game.combat.clearCastContext();
     }
     return true;
   }
@@ -366,19 +373,55 @@ export class Player {
     return true;
   }
 
+  /** Полный запас зелий: в Ковчеге, у лекаря и при новом уровне. */
+  refillPotions(): void {
+    this.potionCharges = POTION_MAX_CHARGES;
+    this.potionKillProgress = 0;
+  }
+
+  /** Заряды зелья восстанавливаются за убийства: элита — сразу, обычные враги — каждые 6 убийств. */
+  onEnemyKilled(enemy: Enemy): void {
+    if (this.dead || enemy.isSummon) return;
+    if (enemy.isBoss) {
+      this.potionCharges = POTION_MAX_CHARGES;
+      this.potionKillProgress = 0;
+      return;
+    }
+    if (this.potionCharges >= POTION_MAX_CHARGES) return;
+    if (enemy.elite) {
+      this.potionCharges = Math.min(POTION_MAX_CHARGES, this.potionCharges + 1);
+      this.potionKillProgress = 0;
+      return;
+    }
+    this.potionKillProgress++;
+    if (this.potionKillProgress >= POTION_KILLS_PER_CHARGE) {
+      this.potionKillProgress = 0;
+      this.potionCharges = Math.min(POTION_MAX_CHARGES, this.potionCharges + 1);
+    }
+  }
+
   usePotion(): boolean {
     if (this.dead || this.potionCd > 0) return false;
     if (this.hp >= this.stats.life - 1) {
       this.game.audio.play('deny');
       return false;
     }
-    const bm = this.buffMods();
-    void bm;
-    const healAmt = this.stats.life * (0.6 + (this.stats.special.potionBonus ?? 0));
+    if (this.potionCharges <= 0) {
+      if (this.game.time - this.potionDenyToastAt > 1.5) {
+        this.potionDenyToastAt = this.game.time;
+        this.game.toast('Заряды зелья исчерпаны — убивайте врагов или посетите лекаря', 'warn');
+      }
+      this.game.audio.play('deny');
+      return false;
+    }
+    const healAmt = this.stats.life * (POTION_BASE_HEAL + (this.stats.special.potionBonus ?? 0));
+    const before = this.hp;
     this.heal(healAmt, true);
-    this.game.showNumber(this.pos, 2.15, `+${Math.round(healAmt)}`, 'heal');
-    // Как в Diablo 3: зелье всегда с собой, лечит 60% здоровья, базовый откат 30 с.
-    this.potionCd = Math.max(5, 30 - (this.stats.special.potionCdReduce ?? 0));
+    const gained = Math.max(0, this.hp - before);
+    this.game.showNumber(this.pos, 2.15, `+${Math.round(gained)}`, 'heal');
+    this.potionCharges = Math.max(0, this.potionCharges - 1);
+    // Между применениями короткий откат; легендарное свойство сокращает его (минимум 1 с).
+    this.potionCd = Math.max(1, POTION_BASE_CD - (this.stats.special.potionCdReduce ?? 0));
     this.game.fx.heal(this.pos, '#ff6b6b');
     this.game.audio.play('potion');
     return true;

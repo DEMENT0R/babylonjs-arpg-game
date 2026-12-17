@@ -5,6 +5,7 @@ import type {
   Item,
   ItemRarity,
   LabelEntry,
+  MainStat,
   NumberKind,
   PanelName,
   Vec2,
@@ -26,11 +27,25 @@ import type { ClassId } from '../types';
 import { CLASSES } from '../content/classes';
 import { DIFFICULTIES, getDifficulty } from '../content/difficulties';
 import { bossForDepth, ENEMIES } from '../content/enemies';
-import { buyPriceFor, computeStats, equipSlotsForKind, sellPriceFor, slotAccepts, xpToNext } from './stats';
+import {
+  ATTRIBUTE_POINTS_PER_LEVEL,
+  attributePointsAvailable,
+  attributePointsSpent,
+  buyPriceFor,
+  computeStats,
+  equipSlotsForKind,
+  sellPriceFor,
+  skillPointsAvailable,
+  skillPointsSpent,
+  slotAccepts,
+  xpToNext,
+} from './stats';
 import { compactItems, sortItems, type SortDir, type SortPreset } from './inventory';
 import { getBase, makeStarterGear, rollItem, SLOT_LABELS, RARITY_INFO } from '../content/items';
-import { SKILLS, skillsForClass } from '../content/skills';
+import { SKILLS, skillsForClass, SKILL_EXTRA_RANK_MAX, skillExtraRank } from '../content/skills';
+import { PASSIVE_MAP, passiveRank } from '../content/passives';
 import { Player } from './player';
+import { POTION_MAX_CHARGES, TOWN_PORTAL_CAST_TIME } from '../core/gameplay';
 import { Enemy, type EnemySpawnOpts } from './enemy';
 import { Combat } from './combat';
 import { LootManager } from './loot';
@@ -352,6 +367,7 @@ export class Game {
     p.moveTarget = null;
     p.evadeCd = 0;
     p.potionCd = 0;
+    p.refillPotions();
     p.cooldowns = {};
     p.slowUntil = 0;
     p.slowFactor = 1;
@@ -575,6 +591,7 @@ export class Game {
     if (!char) return;
     char.kills++;
     this.quests.onEnemyKilled(enemy);
+    this.player?.onEnemyKilled(enemy);
     this.addXp(enemy.xp);
     this.loot.onEnemyKilled(enemy);
     if (this.rift && !this.rift.guardianSpawned && enemy.progress > 0) {
@@ -606,24 +623,29 @@ export class Game {
     const char = this.char;
     if (!char || amount <= 0) return;
     char.xp += amount;
-    let leveled = false;
+    let levelsGained = 0;
     while (char.level < MAX_LEVEL && char.xp >= xpToNext(char.level)) {
       char.xp -= xpToNext(char.level);
       char.level++;
-      leveled = true;
+      levelsGained++;
     }
     if (char.level >= MAX_LEVEL) char.xp = 0;
-    if (leveled) {
+    if (levelsGained > 0) {
       const p = this.player;
       if (p) {
         p.recomputeStats();
         p.hp = p.stats.life;
         p.resource = p.stats.resourceMax;
+        p.refillPotions();
       }
       this.audio.play('levelup');
-      this.ui.banner('НОВЫЙ УРОВЕНЬ', `${char.level}`, 'level');
+      this.ui.banner('НОВЫЙ УРОВЕНЬ', `Ур. ${char.level} · очки навыков и характеристик доступны`, 'level');
       const unlocked = skillsForClass(char.classId).filter((s) => s.unlockLevel === char.level);
       if (unlocked.length) this.toast(`Открыт навык: ${unlocked.map((s) => s.name).join(', ')}`, 'good');
+      this.toast(
+        `+${levelsGained} очк. навыков · +${levelsGained * ATTRIBUTE_POINTS_PER_LEVEL} характеристик — K / C`,
+        'good',
+      );
       this.refreshVendorStock();
       this.ui.refreshPanels();
       this.saveSoon();
@@ -672,6 +694,107 @@ export class Game {
       );
     }
     this.vendorStocks = { grom, leila };
+  }
+
+  // ─────────────────────────── Развитие персонажа ───────────────────────────
+
+  allocateAttribute(stat: MainStat): boolean {
+    const char = this.char;
+    const p = this.player;
+    if (!char || !p) return false;
+    if (attributePointsAvailable(char) <= 0) {
+      this.toast('Нет свободных очков характеристик', 'warn');
+      this.audio.play('deny');
+      return false;
+    }
+    if (!char.attributeAlloc) char.attributeAlloc = { might: 0, precision: 0, intellect: 0, vitality: 0 };
+    char.attributeAlloc[stat] = Math.max(0, Math.floor(Number(char.attributeAlloc[stat]) || 0)) + 1;
+    this.applyProgressionChange();
+    return true;
+  }
+
+  resetAttributes(): boolean {
+    const char = this.char;
+    const p = this.player;
+    if (!char || !p) return false;
+    const spent = attributePointsSpent(char);
+    if (spent <= 0) return false;
+    char.attributeAlloc = { might: 0, precision: 0, intellect: 0, vitality: 0 };
+    p.recomputeStats();
+    p.hp = clamp(p.hp, 1, p.stats.life);
+    this.toast(`Очки характеристик возвращены: ${spent}`, 'good');
+    this.audio.play('ui');
+    this.ui.refreshPanels();
+    this.saveSoon();
+    return true;
+  }
+
+  allocateSkillPoint(id: string): boolean {
+    const char = this.char;
+    const p = this.player;
+    if (!char || !p) return false;
+    if (skillPointsAvailable(char) <= 0) {
+      this.toast('Нет свободных очков навыков', 'warn');
+      this.audio.play('deny');
+      return false;
+    }
+    const skill = SKILLS[id];
+    if (skill) {
+      if (skill.classId !== char.classId) return false;
+      if (char.level < skill.unlockLevel) {
+        this.toast(`Навык «${skill.name}» откроется на ${skill.unlockLevel}-м уровне`, 'warn');
+        this.audio.play('deny');
+        return false;
+      }
+      const cur = skillExtraRank(char, id);
+      if (cur >= SKILL_EXTRA_RANK_MAX) return false;
+      char.skillRanks[id] = cur + 1;
+    } else {
+      const node = PASSIVE_MAP[id];
+      if (!node || node.classId !== char.classId) return false;
+      if (char.level < node.unlockLevel) {
+        this.toast(`Талант «${node.name}» откроется на ${node.unlockLevel}-м уровне`, 'warn');
+        this.audio.play('deny');
+        return false;
+      }
+      if (node.requires && passiveRank(char, node.requires) <= 0) {
+        const req = PASSIVE_MAP[node.requires];
+        this.toast(`Сначала откройте талант «${req?.name ?? 'предыдущий'}»`, 'warn');
+        this.audio.play('deny');
+        return false;
+      }
+      const cur = passiveRank(char, id);
+      if (cur >= node.maxRank) return false;
+      char.skillRanks[id] = cur + 1;
+    }
+    this.applyProgressionChange();
+    return true;
+  }
+
+  resetSkills(): boolean {
+    const char = this.char;
+    const p = this.player;
+    if (!char || !p) return false;
+    const spent = skillPointsSpent(char);
+    if (spent <= 0) return false;
+    char.skillRanks = {};
+    p.recomputeStats();
+    p.hp = clamp(p.hp, 1, p.stats.life);
+    this.toast(`Очки навыков возвращены: ${spent}`, 'good');
+    this.audio.play('ui');
+    this.ui.refreshPanels();
+    this.saveSoon();
+    return true;
+  }
+
+  private applyProgressionChange(): void {
+    const p = this.player;
+    if (!p) return;
+    p.recomputeStats();
+    p.hp = clamp(p.hp, 1, p.stats.life);
+    this.audio.play('ui');
+    this.ui.refreshPanels();
+    this.saveSoon();
   }
 
   // ─────────────────────────── Ввод и действия ───────────────────────────
@@ -825,18 +948,21 @@ export class Game {
   private beginTownPortal(): void {
     const p = this.player;
     if (!p || p.dead || this.state !== 'playing' || this.panel !== null) return;
+    if (this.portalCast > 0) {
+      this.interruptTownPortal();
+      return;
+    }
     if (!this.rift || this.zone.hub) {
       this.toast('Портал в Ковчег открывается только внутри Разлома', 'info');
       return;
     }
-    if (this.portalCast > 0) return;
-    this.portalCast = 3;
+    this.portalCast = TOWN_PORTAL_CAST_TIME;
     p.movePath = [];
     p.moveTarget = null;
     this.clickAttackTarget = null;
     this.chasePending = false;
     this.audio.play('portal', { vol: 0.4, rate: 0.78 });
-    this.toast('Канал портала в Ковчег: не двигайтесь 3 с', 'info');
+    this.toast(`Канал портала в Ковчег: не двигайтесь ${TOWN_PORTAL_CAST_TIME} с (T — отменить)`, 'info');
   }
 
   /** Прервать канал портала (урон, движение, навык, уклонение). */
@@ -1198,15 +1324,25 @@ export class Game {
   healAtNpc(npcId: string): void {
     const p = this.player;
     if (!p) return;
-    if (p.hp >= p.stats.life - 0.5) {
-      this.toast('Вы уже полностью здоровы', 'info');
+    const npcName = NPC_MAP[npcId]?.name ?? 'Лекарь';
+    const needHp = p.hp < p.stats.life - 0.5;
+    const needPotions = p.potionCharges < POTION_MAX_CHARGES;
+    if (!needHp && !needPotions) {
+      this.toast('Здоровье и заряды зелья уже полны', 'info');
       return;
     }
-    p.hp = p.stats.life;
-    p.buffs = p.buffs.filter((b) => !b.id.startsWith('debuff'));
-    this.fx.heal(p.pos, '#7dffb0');
-    this.audio.play('heal');
-    this.toast(`Лекарь ${NPC_MAP[npcId]?.name ?? ''} восстановила здоровье`, 'good');
+    p.refillPotions();
+    if (needHp) {
+      p.hp = p.stats.life;
+      p.buffs = p.buffs.filter((b) => !b.id.startsWith('debuff'));
+      this.fx.heal(p.pos, '#7dffb0');
+      this.audio.play('heal');
+      this.toast(`${npcName} восстановила здоровье${needPotions ? ' и пополнила зелья' : ''}`, 'good');
+    } else {
+      this.fx.heal(p.pos, '#ff8a8a');
+      this.audio.play('potion');
+      this.toast(`${npcName} пополнила заряды зелья`, 'good');
+    }
   }
 
   setDifficulty(d: number): void {

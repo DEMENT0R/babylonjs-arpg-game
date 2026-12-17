@@ -214,9 +214,9 @@ export const LEGENDARY_DEFS: LegendaryDef[] = [
     name: 'Сердце Ковчега',
     baseId: 'a_vest',
     powerName: 'Живительный эликсир',
-    powerText: 'Зелье дополнительно восстанавливает 30% здоровья, его откат сокращён на 3 с.',
+    powerText: 'Зелье дополнительно восстанавливает 20% здоровья (до 60%), а откат между применениями сокращается до 1 с.',
     flavor: 'Внутри брони всё ещё бьётся тёплый свет.',
-    mods: { potionBonus: 0.3, potionCdReduce: 3 },
+    mods: { potionBonus: 0.2, potionCdReduce: 3 },
   },
   {
     id: 'leg_ring',

@@ -4,14 +4,66 @@ import type {
   EquipSlot,
   Item,
   ItemSlotKind,
+  MainStat,
   SpecialMods,
   StatKey,
 } from '../types';
 import { CLASSES } from '../content/classes';
 import { findLegendary, findSet, getBase } from '../content/items';
+import { passiveRank, passivesForClass } from '../content/passives';
 
 export const INVENTORY_SIZE = 60;
 export const STASH_SIZE = 24;
+
+/** Очки характеристик за каждый новый уровень (со 2-го). */
+export const ATTRIBUTE_POINTS_PER_LEVEL = 2;
+/** Очки навыков за уровень (включая 1-й). */
+export const SKILL_POINTS_PER_LEVEL = 1;
+
+export const MAIN_STATS: MainStat[] = ['might', 'precision', 'intellect', 'vitality'];
+
+/** Вторичный эффект вложенных очков характеристики (основная даёт ещё +1% урона). */
+export const ATTR_SECONDARY_EFFECTS: Record<MainStat, { key: StatKey; perPoint: number; text: string }> = {
+  might: { key: 'armor', perPoint: 2, text: '+2 брони' },
+  precision: { key: 'critChance', perPoint: 0.15, text: '+0.15% шанса крита' },
+  intellect: { key: 'allResist', perPoint: 2, text: '+2 сопротивлений' },
+  vitality: { key: 'life', perPoint: 8, text: '+8 здоровья' },
+};
+
+function safePoints(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+}
+
+export function attributePointsTotal(level: number): number {
+  return Math.max(0, level - 1) * ATTRIBUTE_POINTS_PER_LEVEL;
+}
+
+export function attributePointsSpent(char: CharacterData): number {
+  const alloc = char.attributeAlloc;
+  if (!alloc) return 0;
+  return MAIN_STATS.reduce((sum, k) => sum + safePoints(alloc[k]), 0);
+}
+
+export function attributePointsAvailable(char: CharacterData): number {
+  return Math.max(0, attributePointsTotal(char.level) - attributePointsSpent(char));
+}
+
+export function skillPointsTotal(level: number): number {
+  return Math.max(0, level) * SKILL_POINTS_PER_LEVEL;
+}
+
+export function skillPointsSpent(char: CharacterData): number {
+  const ranks = char.skillRanks;
+  if (!ranks) return 0;
+  let sum = 0;
+  for (const v of Object.values(ranks)) sum += safePoints(v);
+  return sum;
+}
+
+export function skillPointsAvailable(char: CharacterData): number {
+  return Math.max(0, skillPointsTotal(char.level) - skillPointsSpent(char));
+}
 
 export function xpToNext(level: number): number {
   return Math.round(80 + 55 * Math.pow(level, 1.5));
@@ -114,6 +166,30 @@ export function computeStats(data: CharacterData, override?: { slot?: EquipSlot;
         return { pieces: b.pieces, text: b.text, active };
       }),
     });
+  }
+
+  // Вложенные очки характеристик: основная растёт как обычно, остальные дают вторичный бонус.
+  const alloc = data.attributeAlloc;
+  const allocMight = safePoints(alloc?.might);
+  const allocPrecision = safePoints(alloc?.precision);
+  const allocIntellect = safePoints(alloc?.intellect);
+  const allocVitality = safePoints(alloc?.vitality);
+  totals.might += allocMight;
+  totals.precision += allocPrecision;
+  totals.intellect += allocIntellect;
+  totals.vitality += allocVitality;
+  totals.armor += allocMight * ATTR_SECONDARY_EFFECTS.might.perPoint;
+  totals.critChance += allocPrecision * ATTR_SECONDARY_EFFECTS.precision.perPoint;
+  totals.allResist += allocIntellect * ATTR_SECONDARY_EFFECTS.intellect.perPoint;
+  // Живучесть уже умножается на 8 в формуле здоровья ниже.
+
+  // Пассивные таланты дерева навыков.
+  for (const node of passivesForClass(data.classId)) {
+    const rank = passiveRank(data, node.id);
+    if (rank <= 0) continue;
+    for (const [key, value] of Object.entries(node.effects) as [StatKey, number][]) {
+      totals[key] += (value ?? 0) * rank;
+    }
   }
 
   const level = data.level;

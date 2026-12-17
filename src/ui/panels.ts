@@ -4,9 +4,31 @@ import { CLASSES, MAIN_STAT_NAMES } from '../content/classes';
 import { DIFFICULTIES, getDifficulty } from '../content/difficulties';
 import { QUESTS, QUEST_MAP } from '../content/quests';
 import { NPC_MAP } from '../content/npcs';
-import { SKILLS } from '../content/skills';
+import {
+  SKILLS,
+  SKILL_EXTRA_RANK_MAX,
+  SKILL_RANK_MAX,
+  skillEffectiveCooldown,
+  skillEffectiveCost,
+  skillEffectiveGain,
+  skillExtraRank,
+  skillRankBonusText,
+} from '../content/skills';
+import { PASSIVE_BRANCHES, PASSIVE_MAP, passiveRank, passivesForClass } from '../content/passives';
 import { RARITY_INFO, SLOT_LABELS, EQUIP_SLOT_LABELS } from '../content/items';
-import { buyPriceFor, computeStats, sellPriceFor } from '../game/stats';
+import {
+  ATTR_SECONDARY_EFFECTS,
+  MAIN_STATS,
+  attributePointsAvailable,
+  attributePointsSpent,
+  attributePointsTotal,
+  buyPriceFor,
+  computeStats,
+  sellPriceFor,
+  skillPointsAvailable,
+  skillPointsSpent,
+  skillPointsTotal,
+} from '../game/stats';
 import { buildScore, RARITY_ORDER, SORT_PRESETS, upgradeHint, type SortPreset } from '../game/inventory';
 import { bossForDepth } from '../content/enemies';
 
@@ -546,11 +568,29 @@ function mountCharacter(ui: UI, host: HTMLElement): void {
   if (!char || !p) return;
   const s = p.stats;
   const def = CLASSES[char.classId];
-  const attrHtml = (['might', 'precision', 'intellect', 'vitality'] as MainStat[])
-    .map(
-      (k) => `<div class="stat-row"><span>${MAIN_STAT_NAMES[k]}${k === s.mainStat ? ' <em>основная</em>' : ''}</span><b>${s.attributes[k]}</b></div>`,
-    )
-    .join('');
+  const alloc = char.attributeAlloc ?? { might: 0, precision: 0, intellect: 0, vitality: 0 };
+  const attrAvailable = attributePointsAvailable(char);
+  const attrSpent = attributePointsSpent(char);
+  const attrTotal = attributePointsTotal(char.level);
+  const attrHtml = MAIN_STATS.map((k) => {
+    const isMain = k === s.mainStat;
+    const allocVal = Math.max(0, Math.floor(Number(alloc[k]) || 0));
+    const effects = `${isMain ? '+1% урона · ' : ''}${ATTR_SECONDARY_EFFECTS[k].text} за очко`;
+    return `<div class="stat-row attr-row">
+      <span class="stat-attr">
+        <span>${MAIN_STAT_NAMES[k]}${isMain ? ' <em>основная</em>' : ''}</span>
+        <small class="stat-hint">${effects}</small>
+      </span>
+      <span class="attr-controls">
+        <b>${Math.round(s.attributes[k])}${allocVal > 0 ? ` <span class="stat-alloc">+${allocVal}</span>` : ''}</b>
+        <button class="stat-add" data-attr-up="${k}" title="Вложить очко: ${MAIN_STAT_NAMES[k]}" ${attrAvailable <= 0 ? 'disabled' : ''}>+</button>
+      </span>
+    </div>`;
+  }).join('');
+  const attrPointsBar = `<div class="points-bar${attrAvailable > 0 ? ' has' : ''}">
+      <span>Очки характеристик: <b>${attrAvailable}</b> <span class="muted">· вложено ${attrSpent} из ${attrTotal}</span></span>
+      ${attrSpent > 0 ? `<button class="btn mini ghost" data-act="reset-attrs">Сбросить</button>` : ''}
+    </div>`;
   const row = (label: string, val: string) => `<div class="stat-row"><span>${label}</span><b>${val}</b></div>`;
   const sets = s.setBonuses
     .map(
@@ -576,6 +616,7 @@ function mountCharacter(ui: UI, host: HTMLElement): void {
     <div class="char-right">
       <div class="stats-section">
         <h3>Характеристики</h3>
+        ${attrPointsBar}
         ${attrHtml}
         ${row('Урон оружия', `${s.weaponMin}–${s.weaponMax}`)}
         ${row('Урон в секунду', `${Math.round(s.weaponAvg * s.weaponSpeed)}`)}
@@ -630,6 +671,10 @@ function mountCharacter(ui: UI, host: HTMLElement): void {
       ui.refreshPanel();
     });
   });
+  host.querySelectorAll<HTMLButtonElement>('[data-attr-up]').forEach((b) => {
+    b.addEventListener('click', () => game.allocateAttribute(b.dataset.attrUp as MainStat));
+  });
+  host.querySelector<HTMLButtonElement>('[data-act="reset-attrs"]')?.addEventListener('click', () => game.resetAttributes());
 }
 
 // ─────────────────────────── Навыки ───────────────────────────
@@ -641,40 +686,156 @@ function mountSkills(ui: UI, host: HTMLElement): void {
   if (!char || !p) return;
   const def = CLASSES[char.classId];
   const keys = ['ЛКМ', 'ПКМ', '1', '2', '3', '4'];
+  const points = skillPointsAvailable(char);
+  const spent = skillPointsSpent(char);
+  const total = skillPointsTotal(char.level);
+
   const cards = def.skillIds
     .map((id, i) => {
       const skill = SKILLS[id];
       if (!skill) return '';
       const unlocked = char.level >= skill.unlockLevel;
+      const extra = skillExtraRank(char, id);
+      const rank = unlocked ? 1 + extra : 0;
+      const maxed = extra >= SKILL_EXTRA_RANK_MAX;
+      const cost = skillEffectiveCost(skill, extra);
+      const gain = skillEffectiveGain(skill, extra);
+      const baseCd = skillEffectiveCooldown(skill, extra);
       const cd = skill.basic
         ? 'скорость атаки'
-        : skill.cooldown > 0
-          ? `${Math.max(0.15, skill.cooldown * (1 - p.stats.cooldownReduction)).toFixed(1)} с`
+        : baseCd > 0
+          ? `${Math.max(0.15, baseCd * (1 - p.stats.cooldownReduction)).toFixed(1)} с`
           : '—';
-      const cost = skill.cost > 0 ? `${skill.cost} ${def.resourceName.toLowerCase()}` : `+${skill.gain} ${def.resourceName.toLowerCase()}`;
+      const res = def.resourceName.toLowerCase();
+      const costText = cost > 0 ? `${cost} ${res}` : gain > 0 ? `+${gain} ${res}` : `0 ${res}`;
       const tags = skill.tags.map((t) => `<span class="tag">${TAG_LABELS[t] ?? t}</span>`).join('');
-      return `<div class="skill-card ${unlocked ? '' : 'locked'}" data-skill="${skill.id}">
+      const pips = Array.from({ length: SKILL_RANK_MAX }, (_, idx) => `<i class="pip${idx < rank ? ' on' : ''}"></i>`).join('');
+      const canUpgrade = unlocked && !maxed && points > 0;
+      const btnLabel = !unlocked ? `Ур. ${skill.unlockLevel}` : maxed ? 'Максимум' : '+ Улучшить';
+      const btnTitle = !unlocked
+        ? `Откроется на ${skill.unlockLevel}-м уровне`
+        : maxed
+          ? 'Достигнут максимальный ранг'
+          : points <= 0
+            ? 'Нет свободных очков навыков'
+            : 'Потратить 1 очко навыков';
+      const bonus = unlocked
+        ? `<div class="skill-rank-line">${skillRankBonusText(skill, extra)}</div>`
+        : `<div class="skill-rank-line locked-note">Откроется на ${skill.unlockLevel}-м уровне</div>`;
+      return `<div class="skill-card ${unlocked ? '' : 'locked'}${maxed ? ' maxed' : ''}" data-skill="${skill.id}">
         <div class="skill-card-head">
           <span class="skill-card-ico">${iconSvg(skill.icon)}</span>
           <div class="skill-card-title">
             <div class="skill-card-name">${skill.name} <span class="skill-key">${keys[i]}</span></div>
-            <div class="skill-card-meta">${cost} · Откат: ${cd} ${unlocked ? '' : `· <span class="warn">откроется на ${skill.unlockLevel} ур.</span>`}</div>
+            <div class="skill-card-meta">${costText} · Откат: ${cd}</div>
           </div>
         </div>
         <div class="skill-card-desc">${skill.description}</div>
+        ${bonus}
+        <div class="skill-card-foot">
+          <span class="rank-pips" title="Ранг ${rank}/${SKILL_RANK_MAX}">${pips}</span>
+          <span class="rank-label">${unlocked ? `Ранг ${rank}/${SKILL_RANK_MAX}` : 'Закрыт'}</span>
+          <button class="btn mini skill-up" data-skill-up="${skill.id}" ${canUpgrade ? '' : 'disabled'} title="${btnTitle}">${btnLabel}</button>
+        </div>
         <div class="skill-tags">${tags}</div>
       </div>`;
     })
     .join('');
+
+  const branches = PASSIVE_BRANCHES.map((branch) => {
+    const nodes = passivesForClass(char.classId).filter((n) => n.branch === branch.id);
+    const nodesHtml = nodes
+      .map((node) => {
+        const rank = passiveRank(char, node.id);
+        const req = node.requires ? PASSIVE_MAP[node.requires] : undefined;
+        const levelOk = char.level >= node.unlockLevel;
+        const reqOk = !node.requires || passiveRank(char, node.requires) > 0;
+        const locked = !levelOk || !reqOk;
+        const maxed = rank >= node.maxRank;
+        const canUpgrade = !locked && !maxed && points > 0;
+        const pips = Array.from({ length: node.maxRank }, (_, idx) => `<i class="pip${idx < rank ? ' on' : ''}"></i>`).join('');
+        let btnLabel = '+ Улучшить';
+        if (!levelOk) btnLabel = `Ур. ${node.unlockLevel}`;
+        else if (!reqOk) btnLabel = 'Нужен талант';
+        else if (maxed) btnLabel = 'Максимум';
+        else if (points <= 0) btnLabel = 'Нет очков';
+        const btnTitle = canUpgrade
+          ? 'Потратить 1 очко навыков'
+          : locked
+            ? levelOk
+              ? `Сначала откройте «${req?.name ?? 'предыдущий талант'}»`
+              : `Откроется на ${node.unlockLevel}-м уровне`
+            : maxed
+              ? 'Достигнут максимальный ранг'
+              : 'Нет свободных очков навыков';
+        return `<div class="passive-node${locked ? ' locked' : ''}${maxed ? ' maxed' : ''}${canUpgrade ? ' can' : ''}" data-passive="${node.id}">
+          <div class="passive-head">
+            <span class="passive-ico">${iconSvg(node.icon)}</span>
+            <div class="passive-title">
+              <div class="passive-name">${node.name}</div>
+              <div class="passive-meta">Ур. ${node.unlockLevel}${req ? ` · после «${req.name}»` : ''}</div>
+            </div>
+          </div>
+          <div class="passive-desc">${node.description}</div>
+          <div class="passive-foot">
+            <span class="rank-pips" title="Ранг ${rank}/${node.maxRank}">${pips}</span>
+            <span class="rank-label">${rank}/${node.maxRank}</span>
+            <button class="btn mini skill-up" data-passive-up="${node.id}" ${canUpgrade ? '' : 'disabled'} title="${btnTitle}">${btnLabel}</button>
+          </div>
+        </div>`;
+      })
+      .join('');
+    return `<div class="talent-branch">
+      <div class="talent-branch-head">
+        <div class="talent-branch-title">${branch.name}</div>
+        <div class="talent-branch-sub">${branch.subtitle}</div>
+      </div>
+      <div class="talent-nodes">${nodesHtml}</div>
+    </div>`;
+  }).join('');
+
   const body = `<div class="skills-top">${iconSvg('book', 'skills-emblem')}<div><div class="skills-class">${def.name} — ${def.title}</div><div class="skills-res">Ресурс: <b style="color:${def.resourceColor}">${def.resourceName}</b> · ${def.resourceRegen > 0 ? `восстановление ${def.resourceRegen}/с` : 'восстанавливается базовыми атаками'} · за удар +${def.resourceGain}</div></div></div>
-    <div class="skills-grid">${cards}</div>`;
-  host.innerHTML = panelShell(ui, 'skills', 'Навыки', `${charSummary(char)} · открыто ${def.skillIds.filter((id) => char.level >= SKILLS[id].unlockLevel).length} из 6`, body, 'Навыки открываются по мере роста уровня · K или Esc — закрыть');
+    <div class="points-bar${points > 0 ? ' has' : ''}">
+      <span>Свободных очков навыков: <b>${points}</b> <span class="muted">· вложено ${spent} из ${total}</span></span>
+      ${spent > 0 ? `<button class="btn mini ghost" data-act="reset-skills">Сбросить навыки</button>` : ''}
+    </div>
+    <div class="section-title">Активные навыки <span class="muted">· ранг 1 открывается с уровнем, ещё 4 ранга — за очки</span></div>
+    <div class="skills-grid">${cards}</div>
+    <div class="section-title talents-title">Дерево талантов <span class="muted">· 3 ветки; узлы требуют уровня и предыдущего таланта</span></div>
+    <div class="talent-tree">${branches}</div>`;
+  host.innerHTML = panelShell(
+    ui,
+    'skills',
+    'Навыки и таланты',
+    `${charSummary(char)} · свободных очков: ${points}`,
+    body,
+    '1 очко навыков за уровень · перераспределение бесплатное · K или Esc — закрыть',
+    'panel-wide',
+  );
   bindShell(host, ui);
   host.querySelectorAll<HTMLElement>('.skill-card').forEach((el) => {
     const skill = SKILLS[el.dataset.skill ?? ''];
     if (!skill) return;
-    tooltipBind(ui, el, () => skillTooltipHtml(skill, { unlocked: char.level >= skill.unlockLevel, level: char.level, resourceName: def.resourceName, cooldownReduction: p.stats.cooldownReduction }));
+    tooltipBind(ui, el, () =>
+      skillTooltipHtml(skill, {
+        unlocked: char.level >= skill.unlockLevel,
+        level: char.level,
+        resourceName: def.resourceName,
+        cooldownReduction: p.stats.cooldownReduction,
+        extraRank: skillExtraRank(char, skill.id),
+      }),
+    );
   });
+  host.querySelectorAll<HTMLButtonElement>('[data-skill-up]').forEach((b) => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      game.allocateSkillPoint(b.dataset.skillUp ?? '');
+    });
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-passive-up]').forEach((b) => {
+    b.addEventListener('click', () => game.allocateSkillPoint(b.dataset.passiveUp ?? ''));
+  });
+  host.querySelector<HTMLButtonElement>('[data-act="reset-skills"]')?.addEventListener('click', () => game.resetSkills());
 }
 
 // ─────────────────────────── Задания ───────────────────────────
@@ -943,11 +1104,11 @@ function mountControls(ui: UI, host: HTMLElement): void {
     ['ПКМ', 'второй навык в сторону курсора (удерживайте)'],
     ['WASD / стрелки', 'прямое перемещение'],
     ['1 – 4', 'навыки в слотах 3 – 6'],
-    ['Q', 'зелье (восстанавливает 60% здоровья, откат 30 с)'],
+    ['Q', 'зелье (3 заряда, лечит 40% здоровья; заряды восстанавливаются за убийства и у лекаря)'],
     ['Space', 'уклонение'],
     ['E', 'взаимодействие: NPC, портал, подбор предметов'],
-    ['T', 'портал в Ковчег из Разлома (канал 3 с; прерывается движением, уроном или навыком)'],
-    ['I / C / K / J', 'инвентарь / персонаж / навыки / задания'],
+    ['T', 'портал в Ковчег из Разлома (канал 3 с; T или кнопка — отменить; прерывается движением, уроном или навыком)'],
+    ['I / C / K / J', 'инвентарь / персонаж и характеристики / навыки и таланты / задания'],
     ['M или Tab', 'карта'],
     ['Esc', 'пауза или закрытие окна'],
     ['Колесо мыши', 'приближение камеры'],
@@ -961,7 +1122,7 @@ function mountControls(ui: UI, host: HTMLElement): void {
     ['RB / LB', 'навыки 5 / 6'],
     ['A', 'взаимодействие'],
     ['B', 'уклонение'],
-    ['R3 (нажатие стика)', 'портал в Ковчег из Разлома (канал 3 с)'],
+    ['R3 (нажатие стика)', 'портал в Ковчег из Разлома (канал 3 с, повторное нажатие отменяет)'],
     ['D-pad ←', 'зелье'],
     ['D-pad ↑ / ↓ / →', 'карта / персонаж / навыки'],
     ['Start / Select', 'пауза / инвентарь'],
@@ -972,7 +1133,7 @@ function mountControls(ui: UI, host: HTMLElement): void {
     ['Касание земли', 'идти к точке'],
     ['Касание врага', 'основной навык по цели'],
     ['Касание меток', 'лут, NPC, порталы'],
-    ['HUD', 'зелье, уклонение, портал в Ковчег (в Разломе), взаимодействие, меню'],
+    ['HUD', 'зелье (заряды), уклонение, портал в Ковчег (в Разломе), взаимодействие, меню'],
     ['Настройки', 'сенсорное управление можно включить принудительно'],
   ];
   const col = (title: string, icon: string, rows: [string, string][]) =>
@@ -1037,7 +1198,7 @@ function mountDialogue(ui: UI, host: HTMLElement): void {
   }
   const buttons: string[] = [];
   if (npc.role === 'vendor' || npc.vendorKind) buttons.push(`<button class="btn primary" data-dlg="trade">${iconSvg('shop')} Торговать</button>`);
-  if (npc.role === 'healer') buttons.push(`<button class="btn" data-dlg="heal">${iconSvg('heal')} Исцелиться</button>`);
+  if (npc.role === 'healer') buttons.push(`<button class="btn" data-dlg="heal">${iconSvg('heal')} Исцелиться и пополнить зелья</button>`);
   if (npc.role === 'stash') buttons.push(`<button class="btn primary" data-dlg="stash">${iconSvg('bag')} Открыть хранилище</button>`);
   buttons.push(`<button class="btn" data-dlg="close">Закрыть</button>`);
   const body = `<div class="dialogue" style="--npc-color:${npc.color}">

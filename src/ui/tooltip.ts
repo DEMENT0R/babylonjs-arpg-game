@@ -2,7 +2,15 @@ import type { CharacterData, EquipSlot, Item } from '../types';
 import { computeStats, equipSlotsForKind } from '../game/stats';
 import { RARITY_INFO, SLOT_LABELS, findSet, formatValue, statText } from '../content/items';
 import { iconSvg } from '../content/icons';
-import type { SkillDef } from '../content/skills';
+import {
+  SKILL_EXTRA_RANK_MAX,
+  SKILL_RANK_MAX,
+  type SkillDef,
+  skillEffectiveCooldown,
+  skillEffectiveCost,
+  skillEffectiveGain,
+  skillRankBonusText,
+} from '../content/skills';
 
 export interface TooltipOpts {
   char?: CharacterData | null;
@@ -115,16 +123,24 @@ export function itemTooltipHtml(item: Item, opts: TooltipOpts = {}): string {
 
 export function skillTooltipHtml(
   skill: SkillDef,
-  opts: { unlocked: boolean; level: number; resourceName: string; cooldownReduction?: number },
+  opts: { unlocked: boolean; level: number; resourceName: string; cooldownReduction?: number; extraRank?: number },
 ): string {
+  const extra = Math.max(0, Math.min(SKILL_EXTRA_RANK_MAX, Math.floor(Number(opts.extraRank ?? 0) || 0)));
+  const cost = skillEffectiveCost(skill, extra);
+  const gain = skillEffectiveGain(skill, extra);
   const costBits: string[] = [];
-  if (skill.cost > 0) costBits.push(`${skill.cost} ${opts.resourceName.toLowerCase()}`);
-  if (skill.gain > 0) costBits.push(`+${skill.gain} ${opts.resourceName.toLowerCase()}`);
-  const cd = skill.cooldown > 0 ? Math.max(0.15, skill.cooldown * (1 - (opts.cooldownReduction ?? 0))) : 0;
+  if (cost > 0) costBits.push(`${cost} ${opts.resourceName.toLowerCase()}`);
+  if (gain > 0) costBits.push(`+${gain} ${opts.resourceName.toLowerCase()}`);
+  const baseCd = skillEffectiveCooldown(skill, extra);
+  const cd = baseCd > 0 ? Math.max(0.15, baseCd * (1 - (opts.cooldownReduction ?? 0))) : 0;
   const cdText = skill.basic ? 'Базовый навык · скорость атаки' : cd > 0 ? `Откат: ${cd.toFixed(1)} с` : 'Без отката';
+  const rankLine = opts.unlocked
+    ? `<div class="tt-rank">Ранг ${extra + 1}/${SKILL_RANK_MAX} · ${skillRankBonusText(skill, extra)}</div>`
+    : '';
   return `<div class="tt tt-skill">
     <div class="tt-name">${skill.name}</div>
     <div class="tt-type">${costBits.length ? costBits.join(' · ') : 'Без затрат'} · ${cdText}</div>
+    ${rankLine}
     <div class="tt-divider"></div>
     <div class="tt-desc">${skill.description}</div>
     ${!opts.unlocked ? `<div class="tt-locked">Откроется на ${skill.unlockLevel}-м уровне (сейчас ${opts.level})</div>` : ''}

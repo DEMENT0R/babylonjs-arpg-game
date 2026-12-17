@@ -3,13 +3,20 @@ import type { CharacterData, ClassId, EquipSlot, Item, ItemRarity, ItemSlotKind,
 import type { SortDir, SortPreset } from '../game/inventory';
 import { clamp } from '../types';
 import type { Game } from '../game/game';
-import { xpToNext } from '../game/stats';
+import { xpToNext, attributePointsAvailable, skillPointsAvailable } from '../game/stats';
 import { DIFFICULTIES } from '../content/difficulties';
-import { SKILLS, skillsForClass } from '../content/skills';
+import { SKILLS, skillsForClass, skillExtraRank, skillEffectiveCooldown, skillEffectiveCost, skillEffectiveGain } from '../content/skills';
 import { GAME_INFO } from '../content/changelog';
 import { NPC_MAP } from '../content/npcs';
 import { iconSvg } from '../content/icons';
 import { loadSave } from '../core/save';
+import {
+  POTION_BASE_CD,
+  POTION_BASE_HEAL,
+  POTION_KILLS_PER_CHARGE,
+  POTION_MAX_CHARGES,
+  TOWN_PORTAL_CAST_TIME,
+} from '../core/gameplay';
 import { drawZoneMap } from './minimap';
 import { mountPanel } from './panels';
 
@@ -122,6 +129,11 @@ export class UI {
         <div class="rift-info"><span id="rift-depth"></span><span id="rift-timer"></span></div>
         <div class="bar rift-track"><div id="rift-fill" class="bar-fill rift-fill"></div></div>
       </div>
+      <div id="cast-bar" class="cast-bar hidden">
+        <div class="cast-info"><span id="cast-title">Портал в Ковчег</span><span id="cast-time"></span></div>
+        <div class="bar cast-track"><div id="cast-fill" class="bar-fill cast-fill"></div></div>
+        <div class="cast-sub">Не двигайтесь и не получайте урон · T / кнопка — отменить</div>
+      </div>
       <div id="banner" class="banner hidden"><div id="banner-title" class="banner-title"></div><div id="banner-sub" class="banner-sub"></div></div>
       <div id="interact-hint" class="interact-hint hidden"></div>
       <div class="hud-bottom">
@@ -138,8 +150,8 @@ export class UI {
           <div id="skillbar" class="skillbar"></div>
           <div class="utility-row">
             <button id="btn-evade" class="util-btn" title="Уклонение (Space / B / LB)"><span class="util-ico">${iconSvg('roll')}</span><span class="util-key" id="evade-key">Space</span><span class="util-cd" id="evade-cd"></span></button>
-            <button id="btn-potion" class="util-btn potion" title="Зелье (Q): +60% здоровья, откат 30 с"><span class="util-ico">${iconSvg('potion')}</span><span class="util-key" id="potion-key">Q</span><span class="util-cd" id="potion-cd"></span></button>
-            <button id="btn-portal" class="util-btn hidden" title="Портал в Ковчег (T / R3): канал 3 с, прерывается движением или уроном"><span class="util-ico">${iconSvg('portal')}</span><span class="util-key">T</span><span class="util-cd" id="portal-cd"></span></button>
+            <button id="btn-potion" class="util-btn potion" title="Зелье (Q): 3 заряда, лечит 40% здоровья; заряды восстанавливаются за убийства и у лекаря"><span class="util-ico">${iconSvg('potion')}</span><span class="util-key" id="potion-key">Q</span><span class="potion-charges" id="potion-charges"></span><span class="util-cd" id="potion-cd"></span><i class="potion-recharge" id="potion-recharge"></i></button>
+            <button id="btn-portal" class="util-btn hidden" title="Портал в Ковчег (T / R3): канал 3 с, прерывается движением, уроном или навыком; T — отменить"><span class="util-ico">${iconSvg('portal')}</span><span class="util-key">T</span><span class="util-cd" id="portal-cd"></span></button>
             <button id="btn-interact" class="util-btn touch-extra" title="Взаимодействие (E / A)"><span class="util-ico">${iconSvg('talk')}</span><span class="util-key">E</span></button>
           </div>
           <div class="xp-bar"><div id="xp-fill" class="xp-fill"></div><span id="level-text">Ур. 1</span><span class="xp-label">Опыт</span></div>
@@ -154,9 +166,9 @@ export class UI {
         </div>
         <div class="hud-side">
           <div class="hud-menu">
-            <button class="hud-menu-btn" data-panel="character" title="Персонаж (C)">${iconSvg('helm')}<span>Персонаж</span><kbd>C</kbd></button>
+            <button class="hud-menu-btn" data-panel="character" title="Персонаж (C)">${iconSvg('helm')}<span>Персонаж</span><kbd>C</kbd><span class="menu-badge hidden" id="character-badge"></span></button>
             <button class="hud-menu-btn" data-panel="inventory" title="Инвентарь (I)">${iconSvg('bag')}<span>Инвентарь</span><kbd>I</kbd></button>
-            <button class="hud-menu-btn" data-panel="skills" title="Навыки (K)">${iconSvg('book')}<span>Навыки</span><kbd>K</kbd></button>
+            <button class="hud-menu-btn" data-panel="skills" title="Навыки (K)">${iconSvg('book')}<span>Навыки</span><kbd>K</kbd><span class="menu-badge hidden" id="skills-badge"></span></button>
             <button class="hud-menu-btn" data-panel="quests" title="Задания (J)">${iconSvg('quest')}<span>Задания</span><kbd>J</kbd></button>
             <button class="hud-menu-btn" data-panel="map" title="Карта (M)">${iconSvg('map')}<span>Карта</span><kbd>M</kbd></button>
           </div>
@@ -165,9 +177,11 @@ export class UI {
     `;
     for (const id of [
       'quest-tracker', 'zone-name', 'zone-sub', 'minimap', 'fps-label', 'boss-bar', 'boss-name', 'boss-sub', 'boss-fill',
-      'rift-bar', 'rift-depth', 'rift-timer', 'rift-fill', 'banner', 'banner-title', 'banner-sub', 'interact-hint',
+      'rift-bar', 'rift-depth', 'rift-timer', 'rift-fill', 'cast-bar', 'cast-title', 'cast-time', 'cast-fill',
+      'banner', 'banner-title', 'banner-sub', 'interact-hint',
       'toast-stack', 'orb-life', 'life-fill', 'life-text', 'orb-res', 'res-fill', 'res-text', 'res-name', 'buff-row',
       'skillbar', 'btn-evade', 'btn-potion', 'btn-portal', 'btn-interact', 'evade-cd', 'potion-cd', 'portal-cd', 'evade-key', 'potion-key',
+      'potion-charges', 'potion-recharge', 'character-badge', 'skills-badge',
       'xp-fill', 'level-text',
     ]) {
       this.el[id] = this.byId(id);
@@ -198,7 +212,7 @@ export class UI {
       const btn = document.createElement('button');
       btn.className = 'skill-slot';
       btn.dataset.slot = String(slot);
-      btn.innerHTML = `<span class="slot-icon">${iconSvg(skill.icon)}</span><span class="slot-key"></span><span class="slot-cd"></span><span class="slot-cdtext"></span><span class="slot-lock">Ур. ${skill.unlockLevel}</span><span class="slot-cost">${skill.cost > 0 ? skill.cost : '+' + skill.gain}</span>`;
+      btn.innerHTML = `<span class="slot-icon">${iconSvg(skill.icon)}</span><span class="slot-key"></span><span class="slot-rank"></span><span class="slot-cd"></span><span class="slot-cdtext"></span><span class="slot-lock">Ур. ${skill.unlockLevel}</span><span class="slot-cost">${skill.cost > 0 ? skill.cost : '+' + skill.gain}</span>`;
       const keyEl = btn.querySelector<HTMLElement>('.slot-key')!;
       btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
@@ -821,10 +835,15 @@ export class UI {
         s.keySig = key;
       }
       const locked = char.level < skill.unlockLevel;
+      const extra = skillExtraRank(char, skill.id);
+      const cost = skillEffectiveCost(skill, extra);
+      const gain = skillEffectiveGain(skill, extra);
+      const costLabel = cost > 0 ? String(cost) : gain > 0 ? `+${gain}` : '0';
+      const rank = locked ? 0 : 1 + extra;
       const remaining = skill.basic ? 0 : p.cooldowns[skill.id] ?? 0;
-      const total = skill.cooldown * (1 - p.stats.cooldownReduction);
+      const total = skillEffectiveCooldown(skill, extra) * (1 - p.stats.cooldownReduction);
       const cdPct = !locked && !skill.basic && remaining > 0 ? clamp((remaining / Math.max(0.15, total)) * 100, 0, 100) : 0;
-      const noRes = !locked && p.resource < skill.cost;
+      const noRes = !locked && p.resource < cost;
       const cdText = remaining > 0 ? (remaining >= 1 ? String(Math.ceil(remaining)) : remaining.toFixed(1)) : '';
       this.setCached(`sk-${s.slot}`, `${locked}|${cdPct.toFixed(0)}|${noRes}|${cdText}`, () => {
         s.el.classList.toggle('locked', locked);
@@ -834,6 +853,15 @@ export class UI {
         if (cdEl) cdEl.style.height = `${cdPct.toFixed(1)}%`;
         const tEl = s.el.querySelector<HTMLElement>('.slot-cdtext');
         if (tEl) tEl.textContent = cdText;
+      });
+      this.setCached(`sk-rank-${s.slot}`, `${locked}|${rank}`, () => {
+        const rEl = s.el.querySelector<HTMLElement>('.slot-rank');
+        if (rEl) rEl.textContent = rank > 1 ? `★${rank}` : '';
+        s.el.classList.toggle('upgraded', rank > 1);
+      });
+      this.setCached(`sk-cost-${s.slot}`, costLabel, () => {
+        const cEl = s.el.querySelector<HTMLElement>('.slot-cost');
+        if (cEl) cEl.textContent = costLabel;
       });
     }
     const evadeKey = dev === 'gamepad' ? 'B' : dev === 'touch' ? '' : 'Space';
@@ -848,6 +876,20 @@ export class UI {
       this.el['potion-cd'].textContent = p.potionCd > 0 ? String(Math.ceil(p.potionCd)) : '';
       this.el['btn-potion'].classList.toggle('cooling', p.potionCd > 0);
     });
+    this.setCached(
+      'pot-charges',
+      `${p.potionCharges}|${p.potionKillProgress}|${Math.round((p.stats.special.potionBonus ?? 0) * 100)}|${p.stats.special.potionCdReduce ?? 0}`,
+      () => {
+        const charges = clamp(p.potionCharges, 0, POTION_MAX_CHARGES);
+        this.el['potion-charges'].textContent = `${charges}/${POTION_MAX_CHARGES}`;
+        this.el['btn-potion'].classList.toggle('empty', charges <= 0);
+        const prog = charges >= POTION_MAX_CHARGES ? 0 : clamp((p.potionKillProgress / POTION_KILLS_PER_CHARGE) * 100, 0, 100);
+        this.el['potion-recharge'].style.width = `${prog.toFixed(1)}%`;
+        const healPct = Math.round((POTION_BASE_HEAL + (p.stats.special.potionBonus ?? 0)) * 100);
+        const cd = Math.max(1, POTION_BASE_CD - (p.stats.special.potionCdReduce ?? 0));
+        this.el['btn-potion'].title = `Зелье (Q): ${charges}/${POTION_MAX_CHARGES} зарядов, +${healPct}% здоровья, откат ${cd} с; заряды восстанавливаются за убийства (${POTION_KILLS_PER_CHARGE}) и у лекаря`;
+      },
+    );
     // Кнопка портала в Ковчег видна только в Разломе.
     const inRift = !!game.rift && game.zone != null && !game.zone.hub;
     this.setCached('portal-show', inRift ? '1' : '0', () => {
@@ -857,6 +899,26 @@ export class UI {
     this.setCached('portal-cd', inRift + '|' + portalCd, () => {
       this.el['portal-cd'].textContent = portalCd;
       this.el['btn-portal'].classList.toggle('cooling', game.portalCast > 0);
+    });
+    const casting = game.portalCast > 0;
+    this.setCached('cast-bar', casting ? game.portalCast.toFixed(1) : '0', () => {
+      this.el['cast-bar'].classList.toggle('hidden', !casting);
+      if (!casting) return;
+      const elapsedPct = clamp(((TOWN_PORTAL_CAST_TIME - game.portalCast) / TOWN_PORTAL_CAST_TIME) * 100, 0, 100);
+      this.el['cast-fill'].style.width = `${elapsedPct.toFixed(1)}%`;
+      this.el['cast-time'].textContent = `${Math.max(0, game.portalCast).toFixed(1)} с`;
+    });
+    const attrPts = attributePointsAvailable(char);
+    this.setCached('badge-attr', String(attrPts), () => {
+      const badge = this.el['character-badge'];
+      badge.textContent = attrPts > 0 ? String(attrPts) : '';
+      badge.classList.toggle('hidden', attrPts <= 0);
+    });
+    const skillPts = skillPointsAvailable(char);
+    this.setCached('badge-skills', String(skillPts), () => {
+      const badge = this.el['skills-badge'];
+      badge.textContent = skillPts > 0 ? String(skillPts) : '';
+      badge.classList.toggle('hidden', skillPts <= 0);
     });
     this.setCached('ev-cd', p.evadeCd > 0 ? p.evadeCd.toFixed(1) : '', () => {
       this.el['evade-cd'].textContent = p.evadeCd > 0 ? String(Math.ceil(p.evadeCd)) : '';
@@ -934,7 +996,7 @@ export class UI {
     // Подсказка взаимодействия.
     let hint = '';
     if (active && game.portalCast > 0) {
-      hint = `Портал в Ковчег: ${game.portalCast.toFixed(1)} с — не двигайтесь и не получайте урон`;
+      hint = `Портал в Ковчег: ${game.portalCast.toFixed(1)} с — не двигайтесь, T — отменить`;
     } else if (active) {
       const prefix = dev === 'touch' ? 'Коснитесь' : 'E';
       let bestDrop: { d: number; name: string } | null = null;

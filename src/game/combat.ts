@@ -81,6 +81,7 @@ interface ActiveProjectile {
   knockback: number;
   stun: number;
   tags: string[];
+  rankMult: number;
   dead: boolean;
 }
 
@@ -96,27 +97,37 @@ export class Combat {
   private projectiles: ActiveProjectile[] = [];
   private pending: PendingAction[] = [];
   private castTags: string[] = [];
+  private castRankMult = 1;
 
   constructor(game: Game) {
     this.game = game;
   }
 
-  setCastTags(tags: string[]): void {
+  setCastContext(tags: string[], rankMult = 1): void {
     this.castTags = tags;
+    this.castRankMult = rankMult;
   }
 
-  clearCastTags(): void {
+  clearCastContext(): void {
     this.castTags = [];
+    this.castRankMult = 1;
   }
 
-  private withTags<T>(tags: string[], fn: () => T): T {
-    const prev = this.castTags;
+  private withCast<T>(tags: string[], rankMult: number, fn: () => T): T {
+    const prevTags = this.castTags;
+    const prevRank = this.castRankMult;
     this.castTags = tags;
+    this.castRankMult = rankMult;
     try {
       return fn();
     } finally {
-      this.castTags = prev;
+      this.castTags = prevTags;
+      this.castRankMult = prevRank;
     }
+  }
+
+  private withTags<T>(tags: string[], fn: () => T): T {
+    return this.withCast(tags, this.castRankMult, fn);
   }
 
   reset(): void {
@@ -124,6 +135,7 @@ export class Combat {
     this.projectiles = [];
     this.pending = [];
     this.castTags = [];
+    this.castRankMult = 1;
   }
 
   update(dt: number): void {
@@ -170,7 +182,7 @@ export class Combat {
             this.detonate(pr, { x: e.pos.x, z: e.pos.z });
             return;
           }
-          this.withTags(pr.tags, () => this.playerDamage(e, pr.mult));
+          this.withCast(pr.tags, pr.rankMult, () => this.playerDamage(e, pr.mult));
           if (pr.stun) this.stunEnemy(e, pr.stun);
           if (pr.knockback) e.knockback(pr.pos, pr.knockback);
           pr.onHit?.(e, { ...pr.pos });
@@ -219,7 +231,7 @@ export class Combat {
     pr.dead = true;
     pr.visual.dispose();
     if (pr.owner === 'player') {
-      this.withTags(pr.tags, () => {
+      this.withCast(pr.tags, pr.rankMult, () => {
         this.explodeImmediate(pos, pr.explodeRadius, pr.mult, { color: pr.color, shake: 3 });
       });
     } else {
@@ -240,7 +252,7 @@ export class Combat {
     if (!p || p.dead) return 0;
     const s = p.stats;
     const bm = p.buffMods();
-    let raw = s.weaponAvg * s.damageMult * mult * (1 + s.skillDamage / 100) * bm.damageMult;
+    let raw = s.weaponAvg * s.damageMult * mult * (1 + s.skillDamage / 100) * bm.damageMult * this.castRankMult;
     if (s.special.meleeDamage && this.castTags.includes('melee')) raw *= 1 + s.special.meleeDamage / 100;
     if (s.special.aoeDamage && this.castTags.includes('aoe')) raw *= 1 + s.special.aoeDamage / 100;
     if (s.special.eliteDamage && (enemy.elite || enemy.isBoss)) raw *= 1 + s.special.eliteDamage / 100;
@@ -294,7 +306,7 @@ export class Combat {
     if (!p || p.dead) return;
     const s = p.stats;
     const bm = p.buffMods();
-    let raw = s.weaponAvg * s.damageMult * mult * (1 + s.skillDamage / 100) * bm.damageMult;
+    let raw = s.weaponAvg * s.damageMult * mult * (1 + s.skillDamage / 100) * bm.damageMult * this.castRankMult;
     const crit = this.game.rng.chance(clamp(s.critChance + bm.critChanceAdd, 0, 1));
     if (crit) raw *= 1 + s.critDamage;
     enemy.takeDamage(raw, { crit, fromPlayer: true });
@@ -306,6 +318,7 @@ export class Combat {
   explodeAt(pos: Vec2, radius: number, mult: number, opts: ExplodeOpts = {}): void {
     const color = opts.color ?? '#ffb347';
     const tags = this.castTags.slice();
+    const rankMult = this.castRankMult;
     const run = () => {
       const impactByFx: Record<string, SfxName> = {
         slam: 'slam',
@@ -339,7 +352,7 @@ export class Combat {
       if (opts.telegraph !== false) this.game.fx.telegraph(pos, radius, delay, color);
       this.pending.push({
         at: this.game.time + delay,
-        fn: () => this.withTags(tags, run),
+        fn: () => this.withCast(tags, rankMult, run),
       });
     } else {
       run();
@@ -407,6 +420,7 @@ export class Combat {
         knockback: opts.knockback ?? 0,
         stun: opts.stun ?? 0,
         tags: this.castTags.slice(),
+        rankMult: opts.owner === 'player' ? this.castRankMult : 1,
         dead: false,
       });
     }
@@ -453,6 +467,7 @@ export class Combat {
     const steps = Math.ceil(distance / stepLen);
     const hitIds = new Set<number>();
     const tags = this.castTags.slice();
+    const rankMult = this.castRankMult;
     for (let i = 0; i < steps; i++) {
       const np = nav.moveCircle(player.pos, d.x * stepLen, d.z * stepLen, player.radius);
       const moved = Math.hypot(np.x - player.pos.x, np.z - player.pos.z);
@@ -463,7 +478,7 @@ export class Combat {
           if (e.dead || hitIds.has(e.uid)) continue;
           if (dist(e.pos, player.pos) <= 1.6 + e.radius) {
             hitIds.add(e.uid);
-            this.withTags(tags, () => this.playerDamage(e, opts.damageMult ?? 1));
+            this.withCast(tags, rankMult, () => this.playerDamage(e, opts.damageMult ?? 1));
             this.game.fx.burst(e.pos, color, { count: 4, speed: 3.5, size: 0.2, life: 0.3 });
             if (opts.stun) this.stunEnemy(e, opts.stun);
             e.knockback(player.pos, 0.8);
